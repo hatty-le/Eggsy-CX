@@ -348,6 +348,125 @@
     return Object.keys(SIGNOFF).map(function (k) { return SIGNOFF[k]; });
   }
 
+  function moneyRound(n) {
+    return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  }
+
+  // VAT from a price that already includes VAT. ratePercent is 20 for 20%.
+  function vatFromGross(unitGross, ratePercent, qty) {
+    var q = qty == null ? 1 : Number(qty);
+    var gross = moneyRound(Number(unitGross) * (isFinite(q) ? q : 1));
+    var rate = Number(ratePercent) || 0;
+    if (!(rate > 0)) return {net: gross, vat: 0, gross: gross};
+    var net = moneyRound(gross / (1 + rate / 100));
+    var vat = moneyRound(gross - net);
+    return {net: net, vat: vat, gross: gross};
+  }
+
+  function formatMoney(amount, currency) {
+    var n = Number(amount);
+    if (!isFinite(n)) return '';
+    var cur = String(currency || '').toUpperCase();
+    var sym = {GBP: '£', EUR: '€', USD: '$'}[cur] || (cur ? cur + ' ' : '');
+    return sym + n.toFixed(2);
+  }
+
+  var AMAZON_MARKET = {
+    amazon_uk: 'UK', amazon_us: 'US', amazon_de: 'DE', amazon_fr: 'FR', amazon_it: 'IT',
+    amazon_es: 'ES', amazon_nl: 'NL', amazon_se: 'SE', amazon_pl: 'PL', amazon_be: 'BE', amazon_other: 'other'
+  };
+
+  function invoicePlatformLabel(origin) {
+    var o = String(origin || '');
+    if (o.indexOf('amazon_') === 0) return 'Amazon ' + (AMAZON_MARKET[o] || o.slice(7).toUpperCase());
+    if (o.indexOf('tiktok') === 0) return 'TikTok';
+    if (o === 'walmart') return 'Walmart';
+    if (o === 'email_hey' || o === 'shopify_form' || o === 'wix_mmc_form') return 'email';
+    return o || 'the platform';
+  }
+
+  function invoiceUploadTarget(origin, invoiceNumber) {
+    var o = String(origin || '');
+    var num = invoiceNumber || '<invoice_number>';
+    if (o === 'amazon_us') return 'Attach the PDF to the Buyer-Seller Messages reply in Seller Central (US).';
+    if (o.indexOf('amazon_') === 0) {
+      var market = AMAZON_MARKET[o] || o.slice(7).toUpperCase();
+      return 'Amazon ' + market + ' Seller Central: open the order → Upload invoice (Document type: Invoice, number ' + num + '), then attach the same PDF to the Buyer-Seller Messages reply.';
+    }
+    if (o.indexOf('tiktok') === 0) return 'TikTok Shop chat: attach as an image (PDF not accepted in chat), or email it if the buyer gave an email address.';
+    if (o === 'walmart') return 'Walmart Seller Center: attach to the reply.';
+    return '';
+  }
+
+  function fillInvoiceNumber(text, invoiceNumber) {
+    return String(text || '').replace(/<invoice_number>/g, invoiceNumber || '');
+  }
+
+  // Customer asked for an invoice. Not the same as a reply that claims one is attached.
+  function isInvoiceRequest(text) {
+    return /invoice|facture|Rechnung|factura|fattura|factuur/i.test(String(text || ''));
+  }
+
+  function claimNear(text, word, mark) {
+    var words = [];
+    var marks = [];
+    var m;
+    var rw = new RegExp(word.source, 'gi');
+    var rm = new RegExp(mark.source, 'gi');
+    while ((m = rw.exec(text))) words.push(m.index);
+    while ((m = rm.exec(text))) marks.push(m.index);
+    for (var i = 0; i < words.length; i++) {
+      for (var j = 0; j < marks.length; j++) {
+        if (Math.abs(words[i] - marks[j]) <= 120) return true;
+      }
+    }
+    return false;
+  }
+
+  // Same phrases as public.cx_invoice_claim.
+  function invoiceClaim(body) {
+    var b = String(body || '').replace(/\s+/g, ' ').trim();
+    if (!b) return false;
+    return claimNear(b, /\binvoices?\b/gi, /\b(attached|enclosed|attachment)\b/gi)
+      || claimNear(b, /\bfactures?\b/gi, /ci-joint|en pièce jointe|en piece jointe|\bjointe\b/gi)
+      || claimNear(b, /\brechnung\b/gi, /anbei|im anhang|\bangehängt\b|\bangehangt\b/gi)
+      || claimNear(b, /\bfacturas?\b/gi, /\b(adjunta|adjunto)\b/gi)
+      || claimNear(b, /\bfatturas?\b/gi, /\ballegata\b|in allegato/gi)
+      || claimNear(b, /\bfactuur\b/gi, /\bbijgevoegd\b|in de bijlage/gi);
+  }
+
+  function invoiceBanner(opts) {
+    opts = opts || {};
+    var origin = String(opts.origin || '');
+    var email = !!opts.emailChannel;
+    var marketplace = /^(amazon|tiktok|walmart)/.test(origin);
+    var inv = opts.invoice || null;
+    if (inv) {
+      var num = inv.invoice_number || '';
+      var stored = fillInvoiceNumber(opts.uploadTarget || inv.upload_target || '', num);
+      var title = email
+        ? 'Invoice ready: it will be attached automatically when you press Send.'
+        : 'Invoice ready: attach to your reply in ' + (opts.platformLabel || invoicePlatformLabel(origin));
+      return {
+        state: email ? 'ready_email' : 'ready_platform',
+        title: title,
+        uploadTarget: marketplace ? (stored || invoiceUploadTarget(origin, num)) : '',
+        showPlatformUpload: marketplace,
+        showAttachedButton: !email
+      };
+    }
+    if (opts.requested) {
+      return {
+        state: 'needed',
+        title: 'Invoice needed: press Invoice to create it. The reply stays held until it exists.',
+        uploadTarget: '',
+        showPlatformUpload: false,
+        showAttachedButton: false
+      };
+    }
+    return null;
+  }
+
   root.EggsyDisplay = {
     splitDraft: splitDraft,
     tiktokCustomerAt: tiktokCustomerAt,
@@ -363,7 +482,15 @@
     discountErrorMessage: discountErrorMessage,
     insertAtCursor: insertAtCursor,
     appendReply: appendReply,
-    replySignoffs: replySignoffs
+    replySignoffs: replySignoffs,
+    vatFromGross: vatFromGross,
+    formatMoney: formatMoney,
+    invoicePlatformLabel: invoicePlatformLabel,
+    invoiceUploadTarget: invoiceUploadTarget,
+    fillInvoiceNumber: fillInvoiceNumber,
+    isInvoiceRequest: isInvoiceRequest,
+    invoiceClaim: invoiceClaim,
+    invoiceBanner: invoiceBanner
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.EggsyDisplay;

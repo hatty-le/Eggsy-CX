@@ -22,11 +22,12 @@ site/                          static web app (deploy this folder to Vercel)
   metrics/ index.html
   sent/ index.html
 supabase/
-  migrations/                  16 dated SQL migrations (complete)
+  migrations/                  dated SQL migrations (apply in filename order)
   functions/
     send-email-reply/          email relay (hey@) for approved replies and bounce sweep
     forward-to-marketing/      staff "Send to marketing" forward from hey@ (does not send to the customer)
     cx-actions/                replacements, refunds, returns, tracking refresh
+    cx-invoice/                PDF invoices stored on the ticket (bucket cx-attachments)
     gmail-push/                hey@ Gmail push + history sync + watch renewal
   schema_snapshot.sql          live public-schema inventory (tables, functions, triggers, cron)
 ```
@@ -51,7 +52,7 @@ Project ref: `xodkbmtylftfmnxfnxxf`.
 
 1. Set the secrets listed below (Dashboard → Edge Functions → Secrets, and Vault where noted).
 2. Apply migrations in `supabase/migrations/` in filename order (`supabase db push` or the SQL editor).
-3. Deploy each folder under `supabase/functions/` (`supabase functions deploy <name> --no-verify-jwt`). All three live functions have JWT verification off; they authenticate with the staff JWT and/or the Vault hook secret instead.
+3. Deploy each folder under `supabase/functions/` (`supabase functions deploy <name> --no-verify-jwt`). The functions authenticate with the staff JWT and/or the Vault hook secret instead. After the invoice migration, deploy `cx-invoice` (new), and redeploy `send-email-reply` and `cx-actions`.
 
 The last Gmail migrations create `gmail_sync_state`, the Vault secret `eggsy_gmail_push_secret` (random hex, generated at apply time), `cx_gmail_hook_ok`, `cx_gmail_call`, and the two cron jobs. They do not need to be created by hand if you apply those migrations.
 
@@ -65,12 +66,12 @@ Never commit values. Never paste them into chat, Slack or email.
 | --- | --- |
 | `SUPABASE_URL` | all three functions (usually provided automatically) |
 | `SUPABASE_SERVICE_ROLE_KEY` | all three functions (usually provided automatically) |
-| `SUPABASE_ANON_KEY` | `cx-actions` (staff JWT passthrough) |
+| `SUPABASE_ANON_KEY` | `cx-actions`, `cx-invoice` (staff JWT passthrough) |
 | `GMAIL_CLIENT_ID` | `send-email-reply`, `forward-to-marketing`, `gmail-push` |
 | `GMAIL_CLIENT_SECRET` | `send-email-reply`, `forward-to-marketing`, `gmail-push` |
 | `GMAIL_REFRESH_TOKEN` | `send-email-reply`, `forward-to-marketing`, `gmail-push` (hey@ OAuth) |
-| `SHOPIFY_ADMIN_ACCESS_TOKEN` | `cx-actions` (Shopify Admin; not required until refunds go live) |
-| `SHOPIFY_STORE_DOMAIN` | `cx-actions` |
+| `SHOPIFY_ADMIN_ACCESS_TOKEN` | `cx-actions`, `cx-invoice` preview (read-only order lookup; not required until refunds or Shopify invoices need it) |
+| `SHOPIFY_STORE_DOMAIN` | `cx-actions`, `cx-invoice` |
 
 ### Supabase Vault secrets (created by migrations if missing)
 
@@ -81,6 +82,10 @@ Never commit values. Never paste them into chat, Slack or email.
 | `shopify_admin_access_token` | Read by `cx_shopify_admin_token()` if/when Shopify refunds are enabled |
 
 `gmail-push` also hard-codes the Pub/Sub topic name it renews the Gmail watch on (`TOPIC_NAME`). That is configuration, not a password; change it in `supabase/functions/gmail-push/index.ts` if the topic changes.
+
+## Invoices
+
+Invoice PDFs live in the private Storage bucket `cx-attachments` (10 MB; PDF, PNG or JPEG) and on `public.cx_ticket_attachments`. Staff create one from the Invoice button, which calls `cx-invoice`. An email reply attaches a pending invoice or credit note on its own. The number prefix is the `cx_settings` key `invoice_number_prefix` (default `LE-CX-`). Apply `supabase/migrations/20261201120000_cx_ticket_attachments.sql` before deploying `cx-invoice`, `send-email-reply` and `cx-actions`.
 
 ## Orders from Seller Center
 
