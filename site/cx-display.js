@@ -262,6 +262,92 @@
     return byOrigin[origin] || 'en';
   }
 
+  function langCode(lang) {
+    var code = String(lang || '').toLowerCase().slice(0, 2);
+    return SIGNOFF[code] ? code : 'en';
+  }
+
+  // One-use goodwill code, inserted into the reply. English is the default.
+  // DE/FR/ES/IT/NL follow the same language set as the Amazon reply templates.
+  function discountSentence(lang, code, percent) {
+    var L = langCode(lang);
+    var p = parseInt(percent, 10);
+    if (!p || p < 0) p = 20;
+    var c = tidy(code);
+    var lines = {
+      en: "As a gesture of goodwill, here's a one-time code for " + p + "% off your next order on our website: " + c,
+      de: 'Als Geste des Entgegenkommens ist hier ein einmaliger Code für ' + p + '% Rabatt auf Ihre nächste Bestellung auf unserer Website: ' + c,
+      fr: 'En geste de bonne volonté, voici un code à usage unique pour ' + p + ' % de réduction sur votre prochaine commande sur notre site : ' + c,
+      es: 'Como gesto de buena voluntad, aquí tiene un código de un solo uso para un ' + p + '% de descuento en su próximo pedido en nuestra web: ' + c,
+      it: 'Come gesto di buona volontà, ecco un codice monouso per uno sconto del ' + p + '% sul suo prossimo ordine sul nostro sito: ' + c,
+      nl: 'Als gebaar van goede wil is hier een eenmalige code voor ' + p + '% korting op uw volgende bestelling op onze website: ' + c
+    };
+    return lines[L] || lines.en;
+  }
+
+  function discountNote(code, email) {
+    return 'Discount code ' + tidy(code) + ' issued by ' + tidy(email);
+  }
+
+  function discountErrorMessage(error) {
+    var raw = '';
+    if (error && typeof error === 'object') raw = String(error.message || error.details || error.error || '');
+    else raw = String(error || '');
+    var msg = raw.replace(/^cx_issue_discount_code:\s*/i, '').trim();
+    if (/no unissued discount codes left|no discount codes are left|no codes are left/i.test(raw)) {
+      return 'No discount codes are left. Nothing was added to the reply.';
+    }
+    if (/amazon/i.test(msg) && /discount/i.test(msg)) {
+      return 'Amazon replies may not contain discount codes. Nothing was issued.';
+    }
+    if (/sign in/i.test(msg)) return 'Sign in again, then try Discount code. Nothing was issued.';
+    if (!msg) return 'Could not issue a discount code. Nothing was added to the reply.';
+    return 'Could not issue a discount code: ' + msg + ' Nothing was added to the reply.';
+  }
+
+  // Insert a sentence at a textarea selection, as its own paragraph.
+  // start/end null means append. Whitespace at the cut is absorbed into the gap.
+  function insertAtCursor(value, start, end, text) {
+    var src = String(value || '');
+    var chunk = String(text || '');
+    var s = start == null || start < 0 ? src.length : start;
+    var e = end == null || end < s ? s : end;
+    if (s > src.length) s = src.length;
+    if (e > src.length) e = src.length;
+    var before = src.slice(0, s).replace(/\s+$/, '');
+    var after = src.slice(e).replace(/^\s+/, '');
+    var lead = before ? '\n\n' : '';
+    var trail = after ? '\n\n' : '';
+    var body = lead + chunk;
+    return {value: before + body + trail + after, cursor: before.length + body.length};
+  }
+
+  // Append to the reply, keeping it above a known sign-off when one is present.
+  function appendReply(value, text, signoffs) {
+    var src = String(value || '');
+    var list = Array.isArray(signoffs) ? signoffs : [signoffs];
+    var best = -1;
+    list.forEach(function (so) {
+      var s = String(so || '').trim();
+      if (!s) return;
+      var i = src.lastIndexOf(s);
+      if (i > best) best = i;
+    });
+    if (best >= 0) {
+      var head = src.slice(0, best).replace(/\s+$/, '');
+      var tail = src.slice(best);
+      var next = (head ? head + '\n\n' : '') + text + '\n\n' + tail;
+      return {value: next, cursor: (head ? head.length + 2 : 0) + String(text).length};
+    }
+    var base = src.replace(/\s+$/, '');
+    var appended = (base ? base + '\n\n' : '') + text;
+    return {value: appended, cursor: appended.length};
+  }
+
+  function replySignoffs() {
+    return Object.keys(SIGNOFF).map(function (k) { return SIGNOFF[k]; });
+  }
+
   root.EggsyDisplay = {
     splitDraft: splitDraft,
     tiktokCustomerAt: tiktokCustomerAt,
@@ -271,7 +357,13 @@
     looksNonEnglish: looksNonEnglish,
     deadlineLeft: deadlineLeft,
     amazonTemplates: amazonTemplates,
-    replyLang: replyLang
+    replyLang: replyLang,
+    discountSentence: discountSentence,
+    discountNote: discountNote,
+    discountErrorMessage: discountErrorMessage,
+    insertAtCursor: insertAtCursor,
+    appendReply: appendReply,
+    replySignoffs: replySignoffs
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.EggsyDisplay;

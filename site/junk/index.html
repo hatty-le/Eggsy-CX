@@ -241,8 +241,11 @@ details.psumfold div{white-space:pre-wrap;margin-top:6px}
 .actbox{margin:12px 0;border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#fff}
 .actbox h3{margin:0 0 8px;font-size:15px}
 .actbox .hint{font-size:12.5px;color:var(--muted);margin:0 0 8px;line-height:1.4}
+.actbox .warn{font-size:13px;background:#fff3d1;border-radius:10px;padding:8px 12px;margin:0 0 8px}
 .actrow{font-size:13.5px;padding:8px 0;border-top:1px solid var(--line);line-height:1.4}
 .actbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.actbtns .btn:disabled{opacity:.45;cursor:not-allowed}
+.actbtns .tip{display:inline-flex;cursor:not-allowed}
 .actov{position:fixed;inset:0;background:rgba(29,27,38,.35);z-index:80;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto}
 .actmd{background:#fff;border-radius:18px;max-width:680px;width:100%;padding:22px;box-shadow:0 10px 40px rgba(0,0,0,.12)}
 .actcopy{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:8px 0;background:#faf9fc}
@@ -791,7 +794,7 @@ function composer(c,sug){const w=el('div','composer');const ch=channel(c);
  if(c._holdingOffer&&!(sug&&sug.holding)){const hn=el('div','holdnote');hn.append(document.createTextNode('A holding reply is ready. Your unsent draft was kept. '));const ub=el('button','btn ghost','Use holding reply');ub.type='button';ub.onclick=async()=>{ub.disabled=true;const st=lsGet(c.id);delete st.text;lsSet(c.id,st);const {error}=await sb.rpc('cx_place_holding_reply',{p_conversation:c.id,p_replace:true});if(error){alert('Could not use the holding reply: '+error.message);ub.disabled=false;return}openConv(c.id,false)};hn.append(ub);w.append(hn)}
  // Write in English, send in the customer's language: the English is translated when Send is pressed.
  const custLang=(()=>{const a=isoOf(c._replyLang),b=isoOf(sug&&sug.language);return (a&&a!=='en')?a:((b&&b!=='en')?b:null)})();
- const enRow=el('label','req');const enc=el('input');enc.type='checkbox';let enTouched=false;
+ const enRow=el('label','req');const enc=el('input');enc.type='checkbox';enc.id='write-en';let enTouched=false;
  if(custLang){enRow.title='Type in English. When you press Send, Eggsy translates it into '+langName(custLang)+' and shows you the result before it goes.';
   enRow.append(enc,document.createTextNode(' I’m writing in English: translate into '+langName(custLang)+' when I press Send'));
   const looksEn=()=>window.EggsyDisplay?!EggsyDisplay.looksNonEnglish(ta.value,null):false;
@@ -1153,6 +1156,8 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
   host.innerHTML='';
   const box=el('div','actbox');
   box.append(el('h3',null,'Actions'));
+  const issued=el('div');issued.id='discount-issued';box.append(issued);
+  loadIssuedDiscounts(c,issued);
   if(!(list||[]).length) box.append(el('div','hint','Follow-up tasks from a draft show here with the team who owns them. A reply that promises a replacement, refund or return adds a pending action here automatically when you send. You can also log one yourself, or log a free creator sample.'));
   (list||[]).forEach(a=>{
     const row=el('div','actrow');
@@ -1239,9 +1244,19 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
   const r2=el('button','btn ghost','Refund');r2.type='button';r2.id='act-refund-btn';r2.onclick=()=>openRefundModal(c,host);
   const r3=el('button','btn ghost','Return');r3.type='button';r3.id='act-return-btn';r3.onclick=()=>openReturnModal(c,host);
   const r4=el('button','btn ghost','Sample');r4.type='button';r4.id='act-sample-btn';r4.onclick=()=>openSampleModal(c,host);
+  const r5=el('button','btn ghost','Discount code (20%)');r5.type='button';r5.id='act-discount-btn';
+  const amazon=String(c.origin||'').startsWith('amazon');
+  let discountNode=r5;
+  if(amazon){
+    r5.disabled=true;r5.title='Amazon replies may not contain discount codes.';r5.style.pointerEvents='none';
+    const tip=el('span','tip');tip.title=r5.title;tip.append(r5);discountNode=tip;
+  }else{
+    r5.title='Issue a one-use 20% code and add it to the reply. Nothing is sent until you press Send.';
+    r5.onclick=()=>issueDiscountCode(c);
+  }
   const more=el('button','btn moreact','More actions');more.type='button';more.id='act-more-btn';more.title='Show all action buttons';
   more.onclick=()=>{actShowReplacement=true;syncReplacementButton()};
-  btns.append(r1,r2,r3,r4,more);box.append(btns);
+  btns.append(r1,r2,r3,discountNode,r4,more);box.append(btns);
   host.append(box);
   syncReplacementButton();
 }
@@ -1251,6 +1266,63 @@ function insertIntoComposer(text){
   if(i>=0) ta.value=ta.value.slice(0,i).replace(/\s+$/,'')+'\n\n'+text+'\n\n'+ta.value.slice(i);
   else ta.value=(ta.value?ta.value.replace(/\s+$/,'')+'\n\n':'')+text;
   ta.dispatchEvent(new Event('input'));
+}
+function placeInReply(text){
+  const ta=document.getElementById('replybox');if(!ta||!text||!window.EggsyDisplay)return false;
+  const start=ta.selectionStart,end=ta.selectionEnd;
+  const hasCursor=typeof start==='number'&&(start>0||(typeof end==='number'&&end>start));
+  const placed=hasCursor?EggsyDisplay.insertAtCursor(ta.value,start,end,text):EggsyDisplay.appendReply(ta.value,text,EggsyDisplay.replySignoffs());
+  ta.value=placed.value;ta.focus();ta.setSelectionRange(placed.cursor,placed.cursor);ta.dispatchEvent(new Event('input'));
+  ta.scrollIntoView({block:'center'});return true}
+function writingInEnglish(){const b=document.getElementById('write-en');return !!(b&&b.checked)}
+let discountLoadSeq=0;
+async function loadIssuedDiscounts(c,host){
+  const seq=++discountLoadSeq;
+  const {data,error}=await sb.from('cx_discount_codes').select('code,percent,issued_at,issued_by').eq('issued_conversation_id',c.id).order('issued_at',{ascending:true});
+  if(seq!==discountLoadSeq||!host.isConnected||sel!==c.id)return;
+  host.innerHTML='';
+  if(error){host.append(el('div','warn','Could not check discount codes already issued on this ticket: '+error.message));return}
+  (data||[]).forEach(row=>{
+    const pct=row.percent!=null?row.percent:20;
+    host.append(el('div','hint','Discount code '+row.code+' ('+pct+'%) already issued'+(row.issued_by?' by '+row.issued_by:'')+(row.issued_at?' · '+fmt(row.issued_at):'')+'.'));
+  });
+}
+function showDiscountNote(body){
+  const notes=document.getElementById('notesbody');if(!notes)return;
+  [...notes.querySelectorAll('.hint')].forEach(h=>{if(/No Eggsy notes/.test(h.textContent||''))h.remove()});
+  const d=el('div','noteitem');d.append(el('b',null,'Eggsy CX · just now'),document.createTextNode('\n'+body));notes.append(d);
+}
+async function issueDiscountCode(c){
+  if(String(c.origin||'').startsWith('amazon'))return;
+  const prior=await sb.from('cx_discount_codes').select('code').eq('issued_conversation_id',c.id);
+  const already=!prior.error&&prior.data&&prior.data.length?prior.data.map(r=>r.code).filter(Boolean):[];
+  const ask='Issue a one-use 20% code for this customer?'+(already.length?'\n\nAlready issued on this ticket: '+already.join(', ')+'.':'');
+  if(!confirm(ask))return;
+  const btn=document.getElementById('act-discount-btn');
+  if(btn){btn.disabled=true;btn.textContent='Issuing…'}
+  const {data,error}=await sb.rpc('cx_issue_discount_code',{p_conversation_id:c.id});
+  const row=Array.isArray(data)?data[0]:data;
+  const code=row&&String(row.code||'').trim();
+  if(error||!code){
+    alert(window.EggsyDisplay?EggsyDisplay.discountErrorMessage(error||'No discount code came back'):'Could not issue a discount code. Nothing was added to the reply.');
+    if(btn){btn.disabled=false;btn.textContent='Discount code (20%)'}
+    return;
+  }
+  try{
+    const percent=row.percent!=null?row.percent:20;
+    const lang=writingInEnglish()?'en':(c._replyLang||'en');
+    const sentence=window.EggsyDisplay?EggsyDisplay.discountSentence(lang,code,percent):("As a gesture of goodwill, here's a one-time code for "+percent+"% off your next order on our website: "+code);
+    if(!placeInReply(sentence))alert('Discount code '+code+' was issued, but the reply box is not open. Add this to the reply yourself:\n\n'+sentence);
+    let email='';
+    try{const got=await sb.auth.getUser();email=(got.data&&got.data.user&&got.data.user.email)||''}catch(e){}
+    const note=window.EggsyDisplay?EggsyDisplay.discountNote(code,email):('Discount code '+code+' issued by '+email);
+    const noted=await sb.rpc('cx_log_action_note',{p_conversation_id:c.id,p_body:note,p_external_id:'note:discount:'+code});
+    if(noted.error)alert('Discount code '+code+' was issued and added to the reply, but the internal note could not be saved: '+noted.error.message);
+    else showDiscountNote(note);
+    const issuedHost=document.getElementById('discount-issued');if(issuedHost)await loadIssuedDiscounts(c,issuedHost);
+  }finally{
+    if(btn&&btn.isConnected){btn.disabled=false;btn.textContent='Discount code (20%)'}
+  }
 }
 async function recordExistingOrder(c, existing, host){
   const name=prompt('Shopify order number for this replacement (for example #11312):', existing&&existing.shopify_order_name||'');
