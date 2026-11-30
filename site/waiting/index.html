@@ -69,6 +69,9 @@ input,select{font:inherit;border:1px solid var(--line);border-radius:12px;paddin
 .composer .warn{font-size:13px;background:#fff3d1;border-radius:10px;padding:8px 12px;margin-bottom:8px}
 .draftcontext{background:#eef4ff;border:1px solid #d5e2f7;border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:13.5px;line-height:1.45;white-space:pre-wrap}
 .draftcontext b{display:block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#1d3b6b;margin-bottom:4px}
+.invoicebanner{background:#fff6e0;border:1px solid #f0d48a;border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:13.5px;line-height:1.45}
+.invoicebanner b{display:block;font-size:13.5px;color:#7a4b00;margin-bottom:4px}
+.invoicebanner .invrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
 .qtag{background:#dcecff}.qtag.failed{background:#ffe1e1}
 .tag.flagtag{background:#ffe1e1;color:#8a1c14}
 .flagbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#ffe1e1;color:#8a1c14;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13.5px}
@@ -653,11 +656,12 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
  if(linked.length){const n=el('div','linknote');n.append(document.createTextNode('Includes '+linked.length+' other '+(linked.length===1?'thread':'threads')+' about order '+c.order_number+': '));
   linked.forEach((x,i)=>{const a=el('a',null,(x.subject||x.overview||'thread').replace(/^Message from Walmart\.com Customer: /,''));a.href='?c='+x.id;a.onclick=e=>{e.preventDefault();openConv(x.id,true)};if(i)n.append(document.createTextNode(' · '));n.append(a)});t.append(n)}
  const box=el('div');box.append(el('div','empty','Loading messages…'));t.append(box);
- const [mr,qr,dr,ar]=await Promise.all([
+ const [mr,qr,dr,ar,ir]=await Promise.all([
   sb.from('messages').select('id,conversation_id,direction,author,body,sent_at,language,body_en,external_id').in('conversation_id',[id,...linked.map(x=>x.id)]).order('sent_at',{ascending:true}),
   sb.from('reply_queue').select('id,body,status,queued_by,queued_at,sent_at,send_error,message_id,cancelled_at,send_route,email_note,bounced_at,to_address').eq('conversation_id',id).order('queued_at',{ascending:true}),
-  sb.from('suggested_drafts').select('id,body,body_en,language,drafted_at,context').eq('conversation_id',id).eq('superseded',false).order('drafted_at',{ascending:false}).limit(1),
-  sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false})]);
+  sb.from('suggested_drafts').select('id,body,body_en,language,drafted_at,context,reply_type').eq('conversation_id',id).eq('superseded',false).order('drafted_at',{ascending:false}).limit(1),
+  sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false}),
+  sb.from('cx_ticket_attachments').select('id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at').eq('conversation_id',id).eq('superseded',false).order('created_at',{ascending:false})]);
  if(sel!==id)return;
  actList=(ar&&!ar.error&&ar.data)||[];
  actThreadMsgs=(mr&&!mr.error&&mr.data)||[];
@@ -666,6 +670,7 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
  renderActPanel(actHost,c,actList);
  callCx({action:'refresh_tracking',conversation_id:id}).then(async r=>{if(!r||!r.updated||sel!==id)return;const {data}=await sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false});actList=data||[];renderActPanel(actHost,c,actList)}).catch(()=>{});
  box.innerHTML='';if(mr.error){box.append(el('div','empty','Could not load: '+mr.error.message));return}
+ const ticketAtts=(ir&&!ir.error&&ir.data)||[];
  const msgs=mr.data||[],qs=qr.error?[]:(qr.data||[]);const byMsg={};qs.forEach(q=>{if(q.message_id)byMsg[q.message_id]=q});
  const items=msgs.map(m=>({t:m.sent_at,m}));
  qs.forEach(q=>{if(!(q.message_id&&msgs.some(m=>m.id===q.message_id)))items.push({t:q.sent_at||q.queued_at,q})});
@@ -693,17 +698,17 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
     fl.onclick=()=>{const curEn=(flips[m.id]!=null?flips[m.id]:trMode())==='en';flips[m.id]=curEn?'orig':'en';draw()};
     redraws.push(()=>{delete flips[m.id];draw()});draw()}
    else txt.textContent=cleanBody(m.body);
-   if(lq)sentExtras(b,lq,c);
+   if(lq)sentExtras(b,lq,c,ticketAtts);
    if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);
    box.append(b);return}
-  box.append(queueBubble(it.q,c));});
+  box.append(queueBubble(it.q,c,ticketAtts));});
  if(!items.length)box.append(el('div','empty','No messages stored.'));
  if(qr.error)box.append(el('div','empty','Could not load queued replies: '+qr.error.message));
  let sug=dr&&!dr.error&&dr.data&&dr.data[0]||null;
  if(!sug){const dm=msgs.filter(m=>m.direction==='draft').pop();if(dm)sug={id:'msg:'+dm.id,body:dm.body,body_en:null,language:null,drafted_at:dm.sent_at}}
  if(sug){const lastOut=Math.max(0,...msgs.filter(m=>m.direction==='outbound').map(m=>+new Date(m.sent_at)),...qs.map(q=>+new Date(q.queued_at)));
   if(+new Date(sug.drafted_at)<=lastOut)sug=null}
- t.append(composer(c,sug));
+ t.append(composer(c,sug,{atts:ticketAtts,msgs}));
  const oc=otherConvs(c);
  if(oc.length){const w=el('div','others');w.append(el('div','hist-h','Other conversations with this customer'));
   oc.forEach(x=>{const a=el('a');a.href='?c='+x.id;a.onclick=e=>{e.preventDefault();openConv(x.id,true)};
@@ -712,14 +717,17 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
    a.append(tg2,document.createTextNode(x.overview||x.subject||''));w.append(a)});t.append(w)}
  t.scrollTop=0;
 }
-function sentExtras(b,q,c){
+function appendInvoiceClips(b,q,atts){(atts||[]).filter(a=>a.attached_reply_id===q.id).forEach(a=>b.append(el('div','okline','📎 '+(a.filename||'invoice.pdf'))))}
+function sentExtras(b,q,c,atts){
+ appendInvoiceClips(b,q,atts);
  if(q.status==='failed'){if(q.send_error)b.append(el('div','err',q.send_error));const acts=el('div','acts');const r=el('button','btn ghost','Edit and send again');r.onclick=()=>{const ta=document.getElementById('replybox');if(ta){ta.value=q.body;ta.dispatchEvent(new Event('input'));ta.focus();ta.scrollIntoView({block:'center'})}};acts.append(r);b.append(acts)}
  else if(q.send_route==='email')b.append(el('div','okline','Sent by email from hey@luckyegg.co'+(q.to_address&&/amazon/.test(q.to_address)?' to the buyer’s Amazon message thread':q.to_address?' to '+q.to_address:'')+' · '+fmt(q.sent_at)+' UK. If Amazon rejects it, this ticket is flagged here within a few minutes.'))}
 const PH_RE=/\[[^\]]*\]/,PH_RE_G=/\[[^\]]*\]/g;
 const QLABEL={queued:'Queued',sending:'Sending…',sent:'Sent',failed:'Failed',cancelled:'Cancelled'};
-function queueBubble(q,c){const b=el('div','bubble outbound team q'+q.status);
+function queueBubble(q,c,atts){const b=el('div','bubble outbound team q'+q.status);
  const by=el('div','by');by.append(el('b',null,'You'+(q.queued_by?' ('+q.queued_by+')':'')),el('span','role','Eggsy CX reply'),document.createTextNode(' · queued '+fmt(q.queued_at)+(q.sent_at?' · sent '+fmt(q.sent_at):'')));
  by.append(el('span','badge b-'+q.status,QLABEL[q.status]||q.status));b.append(by,document.createTextNode(q.body||''));
+ appendInvoiceClips(b,q,atts);
  if(q.status==='failed'&&q.send_error)b.append(el('div','err',/^Not (sent|delivered):/.test(q.send_error)?q.send_error:'Eggsy could not post this: '+q.send_error));
  if(q.status==='queued'&&q.email_note)b.append(el('div','qnote',q.email_note));
  const acts=el('div','acts');
@@ -747,7 +755,8 @@ const LSK=id=>'eggsy-composer:'+id;
 const lsGet=id=>{try{return JSON.parse(localStorage.getItem(LSK(id))||'{}')||{}}catch(e){return {}}};
 const lsSet=(id,v)=>{try{localStorage.setItem(LSK(id),JSON.stringify(v))}catch(e){}};
 const SIGNOFF='\n\nBest regards,\nThe Lucky Egg Team';
-function composer(c,sug){const w=el('div','composer');const ch=channel(c);
+function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
+ extra=extra||{};const atts=extra.atts||[];const threadMsgs=extra.msgs||[];
  w.append(el('h3',null,'Reply'));
  const isEmail=EMAIL_ORIGINS.includes(c.origin);const to=isEmail?(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.customer_handle||'')?c.customer_handle:''):(c.customer_handle||c.customer_name||'');
  w.append(el('div','to',[ 'Shop: '+(c.shop||'–'), to?('To: '+to):'', c.order_number?('Order: '+c.order_number):'' ].filter(Boolean).join(' · ')+(ch.how?' · '+ch.how:'')));
@@ -790,6 +799,7 @@ function composer(c,sug){const w=el('div','composer');const ch=channel(c);
    b.onclick=function(){delete ta.dataset.gapbase;cur=null;ta.value=tp.body;ta.dispatchEvent(new Event('input'));ta.focus()};
    tplHost.append(b)});
  }
+ const banner=renderInvoiceBanner(c,sug,atts,threadMsgs);if(banner)w.append(banner);
  if(sug&&sug.context&&!sug.holding){const ctx=el('div','draftcontext');ctx.append(el('b',null,'Internal note'),document.createTextNode(sug.context));w.append(ctx)}
  if(c._holdingOffer&&!(sug&&sug.holding)){const hn=el('div','holdnote');hn.append(document.createTextNode('A holding reply is ready. Your unsent draft was kept. '));const ub=el('button','btn ghost','Use holding reply');ub.type='button';ub.onclick=async()=>{ub.disabled=true;const st=lsGet(c.id);delete st.text;lsSet(c.id,st);const {error}=await sb.rpc('cx_place_holding_reply',{p_conversation:c.id,p_replace:true});if(error){alert('Could not use the holding reply: '+error.message);ub.disabled=false;return}openConv(c.id,false)};hn.append(ub);w.append(hn)}
  // Write in English, send in the customer's language: the English is translated when Send is pressed.
@@ -813,10 +823,13 @@ function composer(c,sug){const w=el('div','composer');const ch=channel(c);
  // A promised replacement, refund or return does not block Send.
  const PH_MSG='Notes in [brackets] stay in Eggsy notes. Take them out before sending.';
  const GAP_MSG='This reply still has gaps. The notes are under Eggsy notes. Edit the reply before sending.';
- function phCheck(){const has=PH_RE.test(ta.value);const gap=!!(ta.dataset.gapbase&&ta.value.trim()===ta.dataset.gapbase.trim());go.disabled=blocked||has||gap;go.title=has?PH_MSG:(gap?GAP_MSG:'');
+ const INV_MSG='Attach the invoice first: generate it on this ticket (Invoice button), then send.';
+ function invoiceHeld(text){return !!(window.EggsyDisplay&&EggsyDisplay.invoiceClaim(text)&&!(atts||[]).some(a=>a.kind==='invoice'))}
+ function phCheck(){const has=PH_RE.test(ta.value);const gap=!!(ta.dataset.gapbase&&ta.value.trim()===ta.dataset.gapbase.trim());const inv=invoiceHeld(ta.value);go.disabled=blocked||has||gap||inv;go.title=has?PH_MSG:(gap?GAP_MSG:(inv?INV_MSG:''));
   if(has){stm.style.color='#b3261e';stm.textContent=PH_MSG+' ('+(ta.value.match(PH_RE_G)||[]).length+' left)'}
   else if(gap){stm.style.color='#b3261e';stm.textContent=GAP_MSG}
-  else if(stm.textContent.indexOf(PH_MSG)===0||stm.textContent===GAP_MSG){stm.textContent='';stm.style.color=''}
+  else if(inv){stm.style.color='#b3261e';stm.textContent=INV_MSG}
+  else if(stm.textContent.indexOf(PH_MSG)===0||stm.textContent===GAP_MSG||stm.textContent===INV_MSG){stm.textContent='';stm.style.color=''}
   if(typeof syncReplacementButton==='function') syncReplacementButton();}
  reqc.onchange=phCheck;
  phCheck();
@@ -825,6 +838,7 @@ function composer(c,sug){const w=el('div','composer');const ch=channel(c);
   const body=(cleaned.text||'').trim();
   if(!body||body===SIGNOFF.trim()){stm.textContent='Write a reply first.';stm.style.color='#b3261e';return}
   if(cleaned.notes.length||PH_RE.test(body)){phCheck();stm.style.color='#b3261e';stm.textContent=PH_MSG;return}
+  if(invoiceHeld(body)){phCheck();stm.style.color='#b3261e';stm.textContent=INV_MSG;return}
   let sendBody=body,sendEn=null,sendLang=null;
   if(custLang&&enc.checked){go.disabled=true;stm.style.color='';stm.textContent='Translating into '+langName(custLang)+'…';
    try{const {data:{session}}=await sb.auth.getSession();
@@ -837,8 +851,9 @@ function composer(c,sug){const w=el('div','composer');const ch=channel(c);
    if(!confirm('This is what will be sent, in '+langName(custLang)+':\n\n'+sendBody+'\n\nYour English:\n'+body+'\n\nSend it?')){phCheck();return}}
   else if(!confirm('Send this reply?\n\n'+ch.label+(to?' to '+to:'')+'\nShop: '+(c.shop||'–')+(ch.instant?'\n\nIt is sent exactly as written, straight away.'+(/^(amazon|tiktok|walmart)/.test(c.origin)?' Replies with links to our sites, review requests or marketing are held back for you to edit.':''):'\n\nEggsy posts it exactly as written at its next check (not instantly). You can cancel until then.')))return;
   go.disabled=true;stm.style.color='';stm.textContent='Sending to Eggsy…';
+  if(invoiceHeld(sendBody)){go.disabled=false;stm.style.color='#b3261e';stm.textContent=INV_MSG;phCheck();return}
   const {error}=await sb.from('reply_queue').insert(Object.assign({conversation_id:c.id,body:sendBody,requires_action:!!reqc.checked},sendLang?{body_en:sendEn,language:sendLang}:{}));
-  if(error){go.disabled=false;stm.style.color='#b3261e';stm.textContent='Could not send: '+(/Fill in the \[ \]/.test(error.message)?PH_MSG:/promises a /.test(error.message)?error.message:error.message);phCheck();return}
+  if(error){go.disabled=false;stm.style.color='#b3261e';stm.textContent='Could not send: '+(/Fill in the \[ \]/.test(error.message)?PH_MSG:/Attach the invoice first/.test(error.message)?INV_MSG:/promises a /.test(error.message)?error.message:error.message);phCheck();return}
   const st=lsGet(c.id);delete st.text;if(cur)st.dismissed=[...(st.dismissed||[]),cur].slice(-20);st.draftId=null;lsSet(c.id,st);
   ta.value='';await refreshAfterQueue(c.id);if(ch.instant)watchSend(c.id)};
  if(ch.instant)w.append(el('div','hint','When you press Send, the reply goes straight away by email from hey@luckyegg.co. This page shows “Sent by email ✓” when it has gone, or “Failed” with the reason. If Amazon bounces it, the ticket is flagged “Needs attention” within a few minutes. If the reply promises a replacement, refund or return, a pending action is added to the ticket automatically.'));
@@ -903,6 +918,48 @@ async function callCx(payload){
   let json={}; try{json=await res.json()}catch(e){json={}}
   if(!res.ok&&!json.error) json.error='Request failed ('+res.status+')';
   return json;
+}
+async function callInvoice(payload){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session) return {ok:false,error:'Not signed in'};
+  const res=await fetch(SUPABASE_URL+'/functions/v1/cx-invoice',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY},body:JSON.stringify(payload)});
+  let json={}; try{json=await res.json()}catch(e){json={}}
+  if(!res.ok&&!json.error) json.error='Request failed ('+res.status+')';
+  return json;
+}
+function renderInvoiceBanner(c,sug,atts,msgs){
+  if(!window.EggsyDisplay)return null;
+  const inv=(atts||[]).find(a=>a.kind==='invoice')||null;
+  const last=[...(msgs||[])].reverse().find(m=>m.direction==='inbound'&&m.body&&!/^\[Summary by Eggsy/.test(m.body||''));
+  const requested=(sug&&sug.reply_type==='invoice_request')||EggsyDisplay.isInvoiceRequest((last&&last.body)||'')||EggsyDisplay.isInvoiceRequest((last&&last.body_en)||'');
+  const info=EggsyDisplay.invoiceBanner({origin:c.origin,emailChannel:!!emailCh[c.origin],invoice:inv,requested:requested,uploadTarget:inv&&inv.upload_target,platformLabel:EggsyDisplay.invoicePlatformLabel(c.origin)});
+  if(!info)return null;
+  const box=el('div','invoicebanner');
+  box.append(el('b',null,info.title));
+  if(inv){
+    const tot=inv.totals||{};
+    const bits=[inv.filename,inv.invoice_number,tot.gross!=null?EggsyDisplay.formatMoney(tot.gross,tot.currency):''].filter(Boolean);
+    if(bits.length)box.append(el('div',null,bits.join(' · ')));
+    if(info.uploadTarget)box.append(el('div',null,info.uploadTarget));
+    const row=el('div','invrow');
+    const dl=el('a','btn ghost','Download PDF');dl.href='#';if(inv.filename)dl.setAttribute('download',inv.filename);
+    dl.onclick=async(e)=>{e.preventDefault();const prev=dl.textContent;dl.textContent='Preparing…';
+      const {data,error}=await sb.storage.from('cx-attachments').createSignedUrl(inv.storage_path,600);
+      dl.textContent=prev;
+      if(error||!data||!data.signedUrl){alert('Could not prepare the download.');return}
+      const a=document.createElement('a');a.href=data.signedUrl;a.target='_blank';a.rel='noopener';if(inv.filename)a.download=inv.filename;document.body.append(a);a.click();a.remove()};
+    row.append(dl);
+    if(info.showPlatformUpload){const b=el('button','btn ghost','Uploaded on the order page');b.type='button';b.onclick=()=>markInvoice(c,inv,{platform_uploaded:true},b);row.append(b)}
+    if(info.showAttachedButton){const b=el('button','btn ghost','Attached to my reply');b.type='button';b.onclick=()=>markInvoice(c,inv,{attached_to_reply:true},b);row.append(b)}
+    box.append(row);
+  }
+  return box;
+}
+async function markInvoice(c,inv,patch,btn){
+  btn.disabled=true;
+  const r=await callInvoice(Object.assign({action:'mark',attachment_id:inv.id},patch));
+  if(!r||!r.ok){btn.disabled=false;alert((r&&r.error)||'Could not update the invoice.');return}
+  openConv(c.id,false);
 }
 async function ensureShopifyStatus(){
   if(shopifyConnected!=null) return shopifyConnected;
@@ -1245,6 +1302,9 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
   const r3=el('button','btn ghost','Return');r3.type='button';r3.id='act-return-btn';r3.onclick=()=>openReturnModal(c,host);
   const r4=el('button','btn ghost','Sample');r4.type='button';r4.id='act-sample-btn';r4.onclick=()=>openSampleModal(c,host);
   const r5=el('button','btn ghost','Discount code (20%)');r5.type='button';r5.id='act-discount-btn';
+  const r6=el('button','btn ghost','Invoice');r6.type='button';r6.id='act-invoice-btn';
+  r6.title='Create a PDF invoice for this ticket, or upload one made elsewhere.';
+  r6.onclick=()=>openInvoiceModal(c);
   const amazon=String(c.origin||'').startsWith('amazon');
   let discountNode=r5;
   if(amazon){
@@ -1256,7 +1316,7 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
   }
   const more=el('button','btn moreact','More actions');more.type='button';more.id='act-more-btn';more.title='Show all action buttons';
   more.onclick=()=>{actShowReplacement=true;syncReplacementButton()};
-  btns.append(r1,r2,r3,discountNode,r4,more);box.append(btns);
+  btns.append(r1,r2,r3,r6,discountNode,r4,more);box.append(btns);
   host.append(box);
   syncReplacementButton();
 }
@@ -1721,6 +1781,96 @@ async function openRefundModal(c, host){
   }
   const cancel=el('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=closeActModal;m.bar.append(cancel);
 }
+async function openInvoiceModal(c){
+  const m=actModal('Create invoice');
+  m.body.append(el('p','hint','Unit prices are what the customer paid, including VAT where there is VAT. Check them before creating the PDF. This does not email the customer.'));
+  const status=el('div','hint','Loading order details…');
+  m.body.append(status);
+  const name=field('Buyer name',{});
+  const bill=field('Billing address',{tag:'textarea',minHeight:'72px'});
+  const del=field('Delivery address, if different',{tag:'textarea',minHeight:'56px'});
+  const buyerVat=field('Buyer VAT number',{});
+  const linesHost=el('div');
+  const add=el('button','btn ghost','Add a line');add.type='button';
+  const ship=field('Shipping incl. VAT',{type:'number',value:'0',step:'0.01',min:'0'});
+  const supply=field('Date of supply',{type:'date'});
+  const lang=el('select');
+  [['en','English'],['fr','Français'],['de','Deutsch'],['es','Español'],['it','Italiano'],['nl','Nederlands']].forEach(([v,l])=>{const o=el('option',null,l);o.value=v;lang.append(o)});
+  const langW=el('div');langW.append(el('label',null,'Language'),lang);
+  const totals=el('div');totals.id='invoice-totals';
+  const file=el('input');file.type='file';file.accept='application/pdf,.pdf';
+  m.body.append(name.w,bill.w,del.w,buyerVat.w,el('label',null,'Lines'),linesHost,add,ship.w,supply.w,langW,totals,el('p','hint','Or upload a PDF made elsewhere.'),file);
+  let entityRate=null,omitVat=false,currency='';
+  const rows=[];
+  function addLine(line){
+    const row=el('div');
+    const d=field('Description',{value:(line&&line.description)||''});
+    const q=field('Qty',{type:'number',value:String((line&&line.qty)||1),min:'1',step:'1'});
+    const p=field('Unit price incl. VAT',{type:'number',value:(line&&line.unit_gross!=null&&line.unit_gross!=='')?String(line.unit_gross):'',step:'0.01',min:'0'});
+    const r=field('VAT %',{type:'number',value:(line&&line.vat_rate!=null)?String(line.vat_rate):(entityRate!=null?String(entityRate):''),step:'0.01',min:'0'});
+    if(omitVat)r.w.hidden=true;
+    const rm=el('button','btn ghost','Remove');rm.type='button';
+    const rec={d:d,q:q,p:p,r:r,row:row};
+    rm.onclick=()=>{row.remove();const i=rows.indexOf(rec);if(i>=0)rows.splice(i,1);drawTotals()};
+    [d,q,p,r].forEach(f=>f.i.addEventListener('input',drawTotals));
+    row.append(d.w,q.w,p.w,r.w,rm);linesHost.append(row);rows.push(rec);
+  }
+  function drawTotals(){
+    if(!window.EggsyDisplay){totals.textContent='';return}
+    let net=0,vatAmt=0,gross=0;
+    rows.forEach(rec=>{
+      const rate=omitVat?0:Number(rec.r.i.value||entityRate||0);
+      const split=EggsyDisplay.vatFromGross(rec.p.i.value,rate,rec.q.i.value);
+      net+=split.net;vatAmt+=split.vat;gross+=split.gross;
+    });
+    const shipSplit=EggsyDisplay.vatFromGross(ship.i.value||0,omitVat?0:Number(entityRate||0),1);
+    net+=shipSplit.net;vatAmt+=shipSplit.vat;gross+=shipSplit.gross;
+    const fmt=n=>EggsyDisplay.formatMoney(Math.round((n+Number.EPSILON)*100)/100,currency);
+    totals.textContent=omitVat?('Total '+fmt(gross)):('Net '+fmt(net)+' · VAT '+fmt(vatAmt)+' · Total '+fmt(gross));
+  }
+  add.onclick=()=>{addLine(null);drawTotals()};
+  ship.i.addEventListener('input',drawTotals);
+  const go=el('button','btn','Create PDF');go.type='button';
+  go.onclick=async()=>{
+    const lines=rows.map(rec=>({description:rec.d.i.value.trim(),qty:Number(rec.q.i.value),unit_gross:Number(rec.p.i.value),vat_rate:omitVat?null:(rec.r.i.value===''?null:Number(rec.r.i.value))})).filter(l=>l.description);
+    if(!name.i.value.trim()||!bill.i.value.trim()){m.setErr('Buyer name and billing address are required.',true);return}
+    if(!lines.length){m.setErr('Add at least one line.',true);return}
+    go.disabled=true;
+    const r=await callInvoice({action:'create',conversation_id:c.id,invoice:{buyer:{name:name.i.value.trim(),billing_address:bill.i.value.trim(),delivery_address:del.i.value.trim(),vat_number:buyerVat.i.value.trim()},lines:lines,shipping_gross:Number(ship.i.value)||0,supply_date:supply.i.value,order_number:c.order_number||'',language:lang.value}});
+    go.disabled=false;
+    if(!r||!r.ok){m.setErr((r&&r.error)||'Could not create the invoice.',true);return}
+    closeActModal();openConv(c.id,false);
+  };
+  const up=el('button','btn ghost','Upload a PDF instead');up.type='button';
+  up.onclick=async()=>{
+    const f=file.files&&file.files[0];
+    if(!f){m.setErr('Choose a PDF first.',true);return}
+    up.disabled=true;
+    const dataUrl=await new Promise((res,rej)=>{const rd=new FileReader();rd.onload=()=>res(rd.result);rd.onerror=rej;rd.readAsDataURL(f)});
+    const base64=String(dataUrl).split(',')[1]||'';
+    const r=await callInvoice({action:'upload',conversation_id:c.id,filename:f.name,base64:base64,kind:'invoice'});
+    up.disabled=false;
+    if(!r||!r.ok){m.setErr((r&&r.error)||'Could not upload the PDF.',true);return}
+    closeActModal();openConv(c.id,false);
+  };
+  const cancelInv=el('button','btn ghost','Cancel');cancelInv.type='button';cancelInv.onclick=closeActModal;
+  m.bar.append(go,up,cancelInv);
+  callInvoice({action:'preview',conversation_id:c.id}).then(r=>{
+    status.textContent='';
+    if(!r||!r.ok){status.textContent='Could not load the order. Fill the invoice in yourself.';addLine(null);return}
+    if(r.entity&&r.entity.note)status.textContent=r.entity.note;
+    else if(!r.entity)status.textContent='No seller details are stored for this channel yet.';
+    name.i.value=(r.buyer&&r.buyer.name)||'';
+    bill.i.value=(r.buyer&&r.buyer.billing_address)||'';
+    del.i.value=(r.buyer&&r.buyer.delivery_address)||'';
+    entityRate=r.vat_rate;omitVat=!!r.omit_vat;currency=r.currency||'';
+    if(r.language)lang.value=r.language;
+    if(r.supply_date)supply.i.value=r.supply_date;
+    ship.i.value=r.shipping_gross!=null?String(r.shipping_gross):'0';
+    const seed=(r.lines&&r.lines.length)?r.lines:[{description:'',qty:1,unit_gross:'',vat_rate:entityRate}];
+    seed.forEach(addLine);drawTotals();
+  }).catch(()=>{status.textContent='Could not load the order. Fill the invoice in yourself.';addLine(null)});
+}
 async function openReturnModal(c, host){
   const m=actModal('Record a return');
   m.body.append(el('p','hint','This logs the expected return and adds the return address to your draft reply. The documented website return address is The Finishing Line in Basildon. Edit it if this customer should send the parcel somewhere else.'));
@@ -2074,10 +2224,11 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  let mr=await sb.from('messages').select(cols).in('conversation_id',[id,...linked.map(x=>x.id)]).order('sent_at',{ascending:true});
  if(mr.error)mr=await sb.from('messages').select('id,conversation_id,direction,author,body,sent_at,language,body_en,external_id').in('conversation_id',[id,...linked.map(x=>x.id)]).order('sent_at',{ascending:true});
  c._holdingOffer='';
- const [qr,dr,ar]=await Promise.all([
+ const [qr,dr,ar,ir]=await Promise.all([
   sb.from('reply_queue').select('id,body,status,queued_by,queued_at,sent_at,send_error,message_id,cancelled_at,send_route,email_note,bounced_at,to_address').eq('conversation_id',id).order('queued_at',{ascending:true}),
-  sb.from('suggested_drafts').select('id,body,body_en,language,drafted_at,context,author').eq('conversation_id',id).eq('superseded',false).order('drafted_at',{ascending:false}).limit(1),
-  sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false})]);
+  sb.from('suggested_drafts').select('id,body,body_en,language,drafted_at,context,author,reply_type').eq('conversation_id',id).eq('superseded',false).order('drafted_at',{ascending:false}).limit(1),
+  sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false}),
+  sb.from('cx_ticket_attachments').select('id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at').eq('conversation_id',id).eq('superseded',false).order('created_at',{ascending:false})]);
  if(sel!==id)return;
  actList=(ar&&!ar.error&&ar.data)||[];
  actThreadMsgs=(mr&&!mr.error&&mr.data)||[];
@@ -2090,6 +2241,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  renderActPanel(actHost,c,actList);
  callCx({action:'refresh_tracking',conversation_id:id}).then(async r=>{if(!r||!r.updated||sel!==id)return;const {data}=await sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false});actList=data||[];renderActPanel(actHost,c,actList)}).catch(()=>{});
  msgHost.innerHTML='';if(mr.error){msgHost.append(el('div','empty','Could not load: '+mr.error.message));return}
+ const ticketAtts=(ir&&!ir.error&&ir.data)||[];
  const msgs=mr.data||[],qs=qr.error?[]:(qr.data||[]);const byMsg={};qs.forEach(q=>{if(q.message_id)byMsg[q.message_id]=q});
  const items=msgs.map(m=>({t:m.sent_at,m}));
  qs.forEach(q=>{if(!(q.message_id&&msgs.some(m=>m.id===q.message_id)))items.push({t:q.sent_at||q.queued_at,q})});
@@ -2099,7 +2251,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  if(c.summary)noteBits.push(['Summary',c.summary]);
  if(c.subject&&style!=='mail')noteBits.push(['Subject',c.subject]);
  items.forEach(it=>{
-  if(it.q){msgHost.append(queueBubble(it.q,c));return}
+  if(it.q){msgHost.append(queueBubble(it.q,c,ticketAtts));return}
   const m=it.m;const k=kindOf(m);
   if(m.direction==='note'&&/^\((Sent to [^)]* for advice|[^)]*'s advice|Forwarded to [^)]*)/.test(m.body||'')){const sentQ=/^\((Sent to|Forwarded to)/.test(m.body);const card=el('div','advicecard'+(sentQ?'':' reply'));
    const mh=el('div','mh');const lab=((m.body||'').match(/^\(([^)]*)\)/)||['',''])[1].replace(/ by [^ ]+@[^ )]+/,'');mh.append(el('b',null,/'s advice$/.test(lab)?'💡 '+lab.replace(/'s advice$/,'’s advice'):(/^Forwarded/.test(lab)?'📨 ':'💬 ')+lab),el('span',null,fmt(m.sent_at)+' UK'));
@@ -2112,13 +2264,13 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
    if(m.conversation_id&&m.conversation_id!==id)by.append(el('span','ltag','Other thread'));
    const txt=el('div');txt.dataset.body='1';txt.textContent=cleanBody(m.body);b.append(by,txt);fullToggle(b,m);addEnglish(b,m);
    const lq=byMsg[m.id];if(lq){if(lq.status==='failed')by.append(el('span','badge b-failed','Not delivered'));else by.append(el('span','badge b-sent',lq.send_route==='email'?'Sent by email ✓':'Sent from Eggsy CX'))}
-   if(lq)sentExtras(b,lq,c);if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);
+   if(lq)sentExtras(b,lq,c,ticketAtts);if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);
    msgHost.append(b);return}
   const card=el('div','mailcard'+(m.direction==='inbound'?'':' out'));
   const mh=el('div','mh');const who=m.direction==='inbound'?(m.author||c.customer_name||'Customer'):(m.author||'Lucky Egg');
   mh.append(el('b',null,who),el('span',null,when+' UK'));card.append(mh);
   const mb=el('div','mb');mb.textContent=cleanBody(m.body)||'';card.append(mb);fullToggle(card,m);addEnglish(card,m);
-  const lq=byMsg[m.id];if(lq)sentExtras(card,lq,c);
+  const lq=byMsg[m.id];if(lq)sentExtras(card,lq,c,ticketAtts);
   if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(card,m.external_id);
   msgHost.append(card)});
  if(!items.length)msgHost.append(el('div','empty','No messages stored.'));
@@ -2141,7 +2293,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
   if(error){ul.append(el('li',null,'Could not load: '+error.message));return}
   if(!data||!data.length){ul.append(el('li',null,'No published articles yet.'));return}
   data.forEach(a=>{const li=el('li');const l=el('a',null,a.title);l.href='/knowledge/?a='+a.id;l.target='_blank';li.append(l);ul.append(li)})};
- compHost.append(composer(c,sug));
+ compHost.append(composer(c,sug,{atts:ticketAtts,msgs}));
  const oc=otherConvs(c);
  if(oc.length){const w=el('div','others');w.append(el('div','hist-h','Other conversations with this customer'));
   oc.forEach(x=>{const a=el('a');a.href='?c='+x.id;a.onclick=e=>{e.preventDefault();openConv(x.id,true)};

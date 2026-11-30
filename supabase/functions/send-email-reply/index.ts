@@ -2,6 +2,7 @@
 // and checks hey@ for delivery-failure emails. Called only by the database (pg_net), authenticated by a
 // shared secret kept in Supabase Vault. Never logs email bodies or secrets.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { buildMime, gmailRaw, invoiceClaim, type MimeAttachment } from "./mime.ts";
 
 const SB = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const FROM = "hey@luckyegg.co";
@@ -82,23 +83,44 @@ async function findBuyerEmail(conv: any, ch: any, r: any) {
   return { why: test ? "no test email found" : "there is no Amazon buyer email for order " + order + " in hey@ (Amazon is not emailing these buyer messages to hey@)" };
 }
 
-// ---- MIME ----
-const b64 = (u8: Uint8Array) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
 const enc = new TextEncoder();
-function encWord(s: string) {
-  if (/^[\x20-\x7e]*$/.test(s)) return s;
-  const out: string[] = []; let cur = "";
-  for (const ch of s) { if (enc.encode(cur + ch).length > 42) { out.push(cur); cur = ""; } cur += ch; }
-  if (cur) out.push(cur);
-  return out.map((p) => "=?UTF-8?B?" + b64(enc.encode(p)) + "?=").join("\r\n ");
+const JSON_SEND_LIMIT = 3_500_000;
+const HARD_LIMIT = 20 * 1024 * 1024;
+
+async function gmailUpload(mime: string) {
+  const r = await fetch("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + await token(), "Content-Type": "message/rfc822" },
+    body: mime,
+  });
+  const t = await r.text();
+  let j: any = {};
+  try { j = t ? JSON.parse(t) : {}; } catch { /* */ }
+  if (!r.ok) { const e: any = new Error("Gmail " + r.status + ": " + (j?.error?.message || "error").slice(0, 200)); e.status = r.status; throw e; }
+  return j;
 }
-const clean = (s: string) => s.replace(/[\r\n]+/g, " ").trim();
-function buildRaw(to: string, subject: string, inReplyTo: string, refs: string, body: string) {
-  const text = body.replace(/\r?\n/g, "\r\n");
-  const bodyB64 = b64(enc.encode(text)).replace(/.{1,76}/g, "$&\r\n");
-  const references = clean([refs, inReplyTo].filter(Boolean).join(" ")).split(/\s+/).slice(-20).join(" ");
-  const mime = ["From: Lucky Egg <" + FROM + ">", "To: " + clean(to), "Subject: " + encWord(clean(subject)), ...(inReplyTo ? ["In-Reply-To: " + clean(inReplyTo), "References: " + references] : []), "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", bodyB64].join("\r\n");
-  return b64(enc.encode(mime)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+async function pendingFiles(conversationId: string) {
+  const { data, error } = await SB.from("cx_ticket_attachments")
+    .select("id,storage_path,filename,mime_type,kind,created_at")
+    .eq("conversation_id", conversationId)
+    .eq("superseded", false)
+    .eq("attached_to_reply", false)
+    .in("kind", ["invoice", "credit_note"])
+    .order("created_at", { ascending: false })
+    .limit(3);
+  if (error) throw new Error("attachment lookup failed");
+  return data || [];
+}
+
+async function downloadFiles(rows: { id: string; storage_path: string; filename: string; mime_type: string; kind: string }[]): Promise<MimeAttachment[]> {
+  const out: MimeAttachment[] = [];
+  for (const row of rows) {
+    const got = await SB.storage.from("cx-attachments").download(row.storage_path);
+    if (!got.data) throw new Error("download failed");
+    out.push({ filename: row.filename, mime: row.mime_type || "application/pdf", bytes: new Uint8Array(await got.data.arrayBuffer()) });
+  }
+  return out;
 }
 
 // ---- send one queued reply ----
@@ -108,6 +130,7 @@ async function sendOne(id: string) {
   const { data: ch } = await SB.from("email_send_channels").select("*").eq("origin", r.origin).maybeSingle();
   if (!ch?.enabled) return { id, result: "skipped (channel not on)" };
   const { data: conv } = await SB.from("conversations").select("id,origin,order_number,customer_handle,subject").eq("id", r.conversation_id).single();
+  if (!conv) return { id, result: "skipped (conversation missing)" };
   const test = (conv.order_number || "").startsWith(TEST_PREFIX);
 
   const problem = contentProblem(r.body || "", conv.origin);
@@ -115,6 +138,17 @@ async function sendOne(id: string) {
     await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: " + problem + ". Edit and send again." }).eq("id", id).eq("status", "queued");
     return { id, result: "refused (content)" };
   }
+  let files: { id: string; storage_path: string; filename: string; mime_type: string; kind: string }[] = [];
+  let fileErr = false;
+  try { files = await pendingFiles(r.conversation_id); } catch { fileErr = true; }
+  if (invoiceClaim(r.body || "") && (fileErr || !files.some((f) => f.kind === "invoice"))) {
+    const send_error = fileErr
+      ? "Not sent: the invoice file could not be loaded. Try again."
+      : "Not sent: it says the invoice is attached but no invoice is on the ticket. Generate it, then send again.";
+    await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error }).eq("id", id).eq("status", "queued");
+    return { id, result: "refused (invoice)" };
+  }
+  if (fileErr) files = [];
   let found: any;
   try { found = await findBuyerEmail(conv, ch, r); } catch (e) { return { id, result: "lookup error, will retry", err: String((e as Error).message) }; }
   if (!found.to) {
@@ -124,6 +158,19 @@ async function sendOne(id: string) {
   }
   if (test && !TEST_TO.has(found.to)) return { id, result: "blocked (test must go to our own mailbox)" };
   if (!test && conv.origin.startsWith("amazon") && !found.to.endsWith("@" + String(ch.relay_domain).toLowerCase())) return { id, result: "blocked (not a relay address)" };
+  let attachments: MimeAttachment[] = [];
+  if (files.length) {
+    try { attachments = await downloadFiles(files); }
+    catch {
+      await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: the invoice file could not be read. Generate it, then send again." }).eq("id", id).eq("status", "queued");
+      return { id, result: "refused (invoice file)" };
+    }
+    const total = attachments.reduce((s, a) => s + a.bytes.byteLength, 0);
+    if (total > HARD_LIMIT) {
+      await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: the invoice files are over the 20 MB email limit." }).eq("id", id).eq("status", "queued");
+      return { id, result: "refused (size)" };
+    }
+  }
   const subject = /^re:/i.test(found.subject.trim()) ? found.subject.trim() : "Re: " + found.subject.trim();
 
   // Claim (queued -> sending). Only one caller can win.
@@ -133,7 +180,17 @@ async function sendOne(id: string) {
   if (!claimed?.length) return { id, result: "skipped (someone else claimed it)" };
 
   let sent: any;
-  try { sent = await gm("messages/send", { raw: buildRaw(found.to, subject, found.messageIdHdr, found.references, r.body), threadId: found.threadId }); }
+  try {
+    const mime = buildMime(found.to, subject, found.messageIdHdr, found.references, r.body, attachments);
+    const size = enc.encode(mime).byteLength;
+    if (size > HARD_LIMIT) {
+      await SB.from("reply_queue").update({ status: "failed", send_error: "Not sent: the invoice files are over the 20 MB email limit." }).eq("id", id).eq("status", "sending");
+      return { id, result: "refused (size)" };
+    }
+    sent = size > JSON_SEND_LIMIT
+      ? await gmailUpload(mime)
+      : await gm("messages/send", { raw: gmailRaw(mime), threadId: found.threadId });
+  }
   catch (e) {
     const st = (e as any).status || 0;
     await SB.from("reply_queue").update({ status: "failed", send_error: "Gmail did not send it (" + (st || "network") + "). " + (st >= 500 || !st ? "Check hey@ Sent mail before sending again." : "Edit and send again.") }).eq("id", id).eq("status", "sending");
@@ -143,7 +200,16 @@ async function sendOne(id: string) {
   try { ownMid = hdr(await gm("messages/" + sent.id + "?format=metadata&metadataHeaders=Message-ID"), "Message-ID"); } catch { /* */ }
   const { error } = await SB.rpc("cx_email_mark_sent", { p_reply_id: id, p_gmail_id: sent.id, p_thread_id: sent.threadId, p_message_id_hdr: ownMid || null });
   if (error) return { id, result: "sent, but marking failed (row left in sending)", gmail: sent.id };
-  return { id, result: "sent", gmail: sent.id, thread: sent.threadId };
+  if (files.length) {
+    await SB.from("cx_ticket_attachments").update({
+      attached_to_reply: true,
+      attached_at: new Date().toISOString(),
+      attached_by: "email",
+      attached_reply_id: id,
+    }).in("id", files.map((f) => f.id));
+    await SB.from("reply_queue").update({ email_note: "Attached: " + files.map((f) => f.filename).join(", ") }).eq("id", id);
+  }
+  return { id, result: "sent", gmail: sent.id, thread: sent.threadId, attachments: files.length };
 }
 
 // ---- delivery-failure check ----

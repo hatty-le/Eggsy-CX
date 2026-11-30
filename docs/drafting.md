@@ -24,7 +24,7 @@ select public.cx_save_draft(
 );
 ```
 
-`cx_save_draft` supersedes the current draft, stores the new one, and logs the follow-ups. The draft insert can auto-send when there are no blocking brackets and every existing safety hold passes: US/EU refund escalation, a reply that already went out, Amazon text that is not plain, flags, junk, a missing photo, and a chat that is only an Eggsy summary.
+`cx_save_draft` supersedes the current draft, stores the new one, and logs the follow-ups. The draft insert can auto-send when there are no blocking brackets and every existing safety hold passes: US/EU refund escalation, a reply that already went out, Amazon text that is not plain, flags, junk, a missing photo, a chat that is only an Eggsy summary, and `invoice_not_ready` when the reply says an invoice is attached but the ticket has no invoice PDF yet.
 
 `missing_actions` on `cx_draft_readiness()` is only an open "Ask Marty" follow-up, or a replacement, refund, or return the reply says is already done and that is not logged. Pending `follow_up` actions are not in that list.
 
@@ -32,11 +32,39 @@ select public.cx_save_draft(
 
 There are two drafters and they share one path. The Eggsy drafter saves with author `Eggsy`. The batch drafter saves with author `Claude`. Both read the published knowledge articles from `kb_for_origin` (there is no separate prompt file) and both save with `cx_save_draft`. The pre-queue check in `cx_queue_ready_draft` is the same for both.
 
+## Invoice requests
+
+When a customer asks for an invoice, the reply says the invoice is attached. On Amazon, also say it will be available from Your Orders, then Invoice, once it has been uploaded on the order page.
+
+Save with `p_reply_type => 'invoice_request'` and a pending follow-up. No square brackets.
+
+```sql
+select public.cx_save_draft(
+  '<conversation uuid>'::uuid,
+  '<reply that says the invoice is attached>',
+  ARRAY[]::text[],
+  '[{"description":"Generate the invoice PDF and upload it on the platform","owner_team":"cx"}]'::jsonb,
+  null,
+  null,
+  null,
+  'Eggsy',
+  'invoice_request'
+);
+```
+
+`cx_invoice_claim` matches that wording in English, French, German, Spanish, Italian and Dutch. Until a non-superseded invoice row exists, `cx_queue_ready_draft` returns `invoice_not_ready` and a manual send raises `Attach the invoice first: generate it on this ticket (Invoice button), then send.` The same hold is what `cx_draft_note_split_report` and `cx_greenlit_dry_run` show, through `cx_auto_send_preview`.
+
+Eggsy creates the PDF with the `cx-invoice` function (`action: create`). For Amazon, Eggsy then uploads that same PDF on the order page in the browser (Manage Orders, open the order, Upload invoice). A message on its own does not count for Amazon Business. Email replies from hey@, including Amazon marketplaces that use the relay address, attach the PDF when Send is pressed.
+
+For TikTok, if the buyer has not given a billing name and address, the draft asks for those details and does not say the invoice is attached. TikTok chat may only accept an image, so the ticket banner says to attach an image or to email the PDF if the buyer gives an address.
+
+When the PDF is stored, `cx-invoice` marks that follow-up done and calls `cx_queue_ready_draft`. The draft can then queue under the normal rules.
+
 ## Greenlit auto-send types
 
 Hatty greenlit five types on 23 Nov 2026. The article "Greenlit auto-send replies" is the rule both drafters follow. The drafter does the lookup and records any follow-up as a `cx_actions` row. It does not write `[check tracking]`, `[is this spam?]` or `[forward to sales]` in the draft.
 
-`p_reply_type` is one of `tracking_update`, `address_confirmation`, `wholesale_holding`, `thank_you`, `junk_decision`. `p_reply_facts` is the lookup (order found, shipping status, and for an address check whether it matched and whether it has shipped). Turn a type off later with:
+`p_reply_type` is one of `tracking_update`, `address_confirmation`, `wholesale_holding`, `thank_you`, `junk_decision`. `invoice_request` is a separate type and is not one of these five. `p_reply_facts` is the lookup (order found, shipping status, and for an address check whether it matched and whether it has shipped). Turn a type off later with:
 
 ```sql
 update public.cx_settings
@@ -64,7 +92,7 @@ That read is the dry run for drafts already in the Inbox. It does not change a d
 select * from public.cx_draft_note_split_report();
 ```
 
-`would_auto_send` is true when removing the follow-up and context notes would leave a draft that `cx_queue_ready_draft` would queue. `hold` is the reason when it would not (`not_ready`, `us_eu_refund_escalate`, `already_replied`, `amazon_not_plain:…`, `no_send_path`, `flagged`, and the other existing holds).
+`would_auto_send` is true when removing the follow-up and context notes would leave a draft that `cx_queue_ready_draft` would queue. `hold` is the reason when it would not (`not_ready`, `invoice_not_ready`, `us_eu_refund_escalate`, `already_replied`, `amazon_not_plain:…`, `no_send_path`, `flagged`, and the other existing holds).
 
 The latest run is in `docs/draft-note-split-dry-run.md` and `docs/draft-note-split-dry-run.csv`.
 
