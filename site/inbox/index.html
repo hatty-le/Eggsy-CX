@@ -802,7 +802,10 @@ function composer(c,sug){const w=el('div','composer');const ch=channel(c);
   ta.addEventListener('input',()=>{if(!enTouched)enc.checked=looksEn()});
   if(sug&&sug.body_en){const eb=el('button','chip','Edit the suggested reply in English');eb.type='button';eb.title='Loads the English version of Eggsy’s suggestion. It is translated into '+langName(custLang)+' when you press Send.';
    eb.onclick=()=>{if(ta.value.trim()&&ta.value.trim()!==(sug.body||'').trim()&&!confirm('Replace what you have written with the English version of the suggestion?'))return;cur=null;delete ta.dataset.gapbase;ta.value=sug.body_en;enTouched=true;enc.checked=true;ta.dispatchEvent(new Event('input'));ta.focus()};tplHost.append(eb)}}
- w.append(tplHost,newer,lbl,ta,trBox);if(custLang)w.append(enRow);w.append(req);setLabel();drawTr();
+ const vStat=el('div');vStat.id='voucher-status';
+ if(/^tiktok/i.test(String(c.origin||''))){w.append(tplHost,newer,lbl,vStat,ta,trBox);loadVoucherStatus(c,vStat);}
+ else w.append(tplHost,newer,lbl,ta,trBox);
+ if(custLang)w.append(enRow);w.append(req);setLabel();drawTr();
  const bar=el('div','bar');const go=el('button','btn','Send');go.disabled=blocked;go.type='button';
  const clr=el('button','btn ghost','Discard');clr.type='button';
  clr.onclick=()=>{if(ta.value.trim()&&ta.value!==SIGNOFF&&!confirm(cur?'Discard this reply? You can write your own instead.':'Clear what you have written?'))return;
@@ -1246,10 +1249,15 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
   const r4=el('button','btn ghost','Sample');r4.type='button';r4.id='act-sample-btn';r4.onclick=()=>openSampleModal(c,host);
   const r5=el('button','btn ghost','Discount code (20%)');r5.type='button';r5.id='act-discount-btn';
   const amazon=String(c.origin||'').startsWith('amazon');
+  const tiktok=/^tiktok/i.test(String(c.origin||''));
   let discountNode=r5;
   if(amazon){
     r5.disabled=true;r5.title='Amazon replies may not contain discount codes.';r5.style.pointerEvents='none';
     const tip=el('span','tip');tip.title=r5.title;tip.append(r5);discountNode=tip;
+  }else if(tiktok){
+    r5.textContent='Discount voucher (20%)';
+    r5.title='Request a one-time 20% TikTok Shop voucher and add a note to the reply. The voucher card is sent in the chat with the reply. Nothing is posted until you press Send.';
+    r5.onclick=()=>requestTiktokVoucher(c);
   }else{
     r5.title='Issue a one-use 20% code and add it to the reply. Nothing is sent until you press Send.';
     r5.onclick=()=>issueDiscountCode(c);
@@ -1293,7 +1301,7 @@ function showDiscountNote(body){
   const d=el('div','noteitem');d.append(el('b',null,'Eggsy CX · just now'),document.createTextNode('\n'+body));notes.append(d);
 }
 async function issueDiscountCode(c){
-  if(String(c.origin||'').startsWith('amazon'))return;
+  if(String(c.origin||'').startsWith('amazon')||/^tiktok/i.test(String(c.origin||'')))return;
   const prior=await sb.from('cx_discount_codes').select('code').eq('issued_conversation_id',c.id);
   const already=!prior.error&&prior.data&&prior.data.length?prior.data.map(r=>r.code).filter(Boolean):[];
   const ask='Issue a one-use 20% code for this customer?'+(already.length?'\n\nAlready issued on this ticket: '+already.join(', ')+'.':'');
@@ -1322,6 +1330,72 @@ async function issueDiscountCode(c){
     const issuedHost=document.getElementById('discount-issued');if(issuedHost)await loadIssuedDiscounts(c,issuedHost);
   }finally{
     if(btn&&btn.isConnected){btn.disabled=false;btn.textContent='Discount code (20%)'}
+  }
+}
+function conversationRoot(id){
+  let cur=id, guard=0; const seen={};
+  while(cur&&guard<8&&!seen[cur]){
+    seen[cur]=1; guard++;
+    const row=(convs||[]).find(x=>x.id===cur);
+    if(!row||!row.merged_into||row.merged_into===cur) return cur;
+    cur=row.merged_into;
+  }
+  return cur||id;
+}
+let voucherLoadSeq=0;
+function voucherStatusText(row){
+  const who=row.requested_by?' by '+row.requested_by:'';
+  const when=row.requested_at?' · '+fmt(row.requested_at):'';
+  if(row.status==='sent') return 'TikTok goodwill voucher: sent'+who+(row.sent_at?' · '+fmt(row.sent_at):'')+'.';
+  if(row.status==='failed') return 'TikTok goodwill voucher: failed'+who+(row.error?': '+row.error:'')+'.';
+  if(row.status==='cancelled') return 'TikTok goodwill voucher: cancelled'+who+when+'.';
+  return 'TikTok goodwill voucher: pending'+who+when+(row.reply_queue_id?' · goes with the queued reply.':' · it goes out with the next reply.');
+}
+async function loadVoucherStatus(c,host){
+  if(!host) host=document.getElementById('voucher-status');
+  if(!host) return;
+  const seq=++voucherLoadSeq;
+  const cid=conversationRoot(c.id);
+  const {data,error}=await sb.from('cx_voucher_requests').select('id,status,requested_by,requested_at,sent_at,error,reply_queue_id,voucher_name').eq('conversation_id',cid).in('status',['pending','sent','failed']).order('requested_at',{ascending:false}).limit(8);
+  if(seq!==voucherLoadSeq||!host.isConnected||sel!==c.id) return;
+  host.innerHTML='';
+  if(error){host.append(el('div','warn','Could not check the TikTok voucher: '+error.message));return}
+  (data||[]).forEach(row=>{
+    host.append(el('div',row.status==='failed'?'warn':'hint',voucherStatusText(row)));
+  });
+}
+async function requestTiktokVoucher(c){
+  if(!/^tiktok/i.test(String(c.origin||''))) return;
+  const cid=conversationRoot(c.id);
+  const prior=await sb.from('cx_voucher_requests').select('id').eq('conversation_id',cid).eq('status','pending');
+  const waiting=!prior.error&&prior.data&&prior.data.length;
+  const ask=waiting
+    ?'A 20% TikTok voucher is already requested on this ticket. Add the goodwill sentence to the reply again?'
+    :'Request a one-time 20% TikTok Shop voucher for this customer?\n\nThe voucher card "Goodwill 20% - CS only" is sent in this chat with your reply. Nothing is posted until you press Send.';
+  if(!confirm(ask)) return;
+  const btn=document.getElementById('act-discount-btn');
+  if(btn){btn.disabled=true;btn.textContent='Requesting…'}
+  const {data,error}=await sb.rpc('cx_request_tiktok_voucher',{p_conversation_id:c.id});
+  const row=Array.isArray(data)?data[0]:data;
+  if(error||!row||!row.id){
+    alert(window.EggsyDisplay?EggsyDisplay.voucherErrorMessage(error):'Could not request a TikTok voucher. Nothing was added to the reply.');
+    if(btn){btn.disabled=false;btn.textContent='Discount voucher (20%)'}
+    return;
+  }
+  try{
+    const lang=writingInEnglish()?'en':(c._replyLang||'en');
+    const sentence=window.EggsyDisplay?EggsyDisplay.voucherSentence(lang):"As a gesture of goodwill, we've sent you a one-time 20% off voucher in this chat. You can claim it from the voucher card and use it on your next order in our TikTok Shop.";
+    const ta=document.getElementById('replybox');
+    if(!ta||ta.value.indexOf(sentence)<0){
+      if(!placeInReply(sentence)) alert('The voucher was requested, but the reply box is not open. Add this to the reply yourself:\n\n'+sentence);
+    }
+    if(!row.already_pending){
+      const note=window.EggsyDisplay?EggsyDisplay.voucherNote(row.requested_by||''):('TikTok goodwill voucher requested by '+(row.requested_by||''));
+      showDiscountNote(note);
+    }
+    await loadVoucherStatus(c);
+  }finally{
+    if(btn&&btn.isConnected){btn.disabled=false;btn.textContent='Discount voucher (20%)'}
   }
 }
 async function recordExistingOrder(c, existing, host){
