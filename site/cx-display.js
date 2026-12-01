@@ -700,6 +700,73 @@
     return null;
   }
 
+  // Same page list as public.cx_meta_page_market. Unlisted pages with no UK/US in the name stay plain.
+  var META_PAGE = {
+    'Snort Funny UK': 'UK', 'Snort Funny UK Instagram': 'UK',
+    'Misheard Music UK': 'UK', 'Misheard Music UK Instagram': 'UK',
+    'Grab The Mic UK': 'UK', 'Grab The Mic UK Instagram': 'UK',
+    'Lucky Egg Games UK': 'UK', 'Lucky Egg Games UK Instagram': 'UK',
+    'Lucky Egg Games UK B': 'UK', 'Lucky Egg Games UK B Instagram': 'UK',
+    'Lucky Egg USA': 'US', 'Lucky Egg USA Instagram': 'US',
+    'Snort Funny US': 'US', 'Grab The Mic US Instagram': 'US'
+  };
+
+  // Labels a person can set. The ticket shows conversations.marketplace as stored;
+  // this list is only the manual override. A stored label that is not here is still offered.
+  var MARKETPLACE_OPTIONS = [
+    'Amazon UK', 'Amazon US', 'Amazon DE', 'Amazon FR', 'Amazon IT', 'Amazon ES', 'Amazon NL', 'Amazon SE', 'Amazon PL', 'Amazon BE', 'Amazon CA', 'Amazon MX', 'Amazon (other)',
+    'Amazon UK (by email)', 'Amazon DE (by email)', 'Amazon CA (by email)', 'Amazon EU (by email)',
+    'Amazon UK (notice)', 'Amazon FR (notice)', 'Amazon ES (notice)', 'Amazon CA (notice)', 'Amazon (notice)',
+    'TikTok UK', 'TikTok US', 'TikTok EU',
+    'TikTok EU (DE)', 'TikTok EU (FR)', 'TikTok EU (IT)', 'TikTok EU (ES)', 'TikTok EU (IE)', 'TikTok EU (NL)', 'TikTok EU (BE)', 'TikTok EU (AT)', 'TikTok EU (PL)', 'TikTok EU (SE)', 'TikTok EU (PT)',
+    'TikTok (notice)',
+    'Walmart US', 'Walmart US (notice)',
+    'Website UK', 'Website US', 'Website IE', 'Website UK (Judge.me)', 'Website (by email)', 'MMC website',
+    'Facebook', 'Facebook UK', 'Facebook US',
+    'Instagram', 'Instagram UK', 'Instagram US',
+    'Meta (notice)',
+    'Email (hey@)', 'Email (MMC)', 'Faire'
+  ];
+
+  // Used only when conversations.marketplace is null. Mirrors cx_marketplace_label for origin and shop.
+  // TikTok EU with no country stays "TikTok EU". Facebook/Instagram with no market stay plain.
+  function marketplaceFallback(origin, shop) {
+    var o = String(origin || '');
+    var s = shop == null ? '' : String(shop);
+    if (o.indexOf('amazon_') === 0 && o !== 'amazon_other') return 'Amazon ' + o.slice(7).toUpperCase();
+    if (o === 'amazon_other') return s || 'Amazon (other)';
+    if (o === 'tiktok_uk') return 'TikTok UK';
+    if (o === 'tiktok_us') return 'TikTok US';
+    if (o === 'tiktok_eu') {
+      var cc = s.match(/TikTok EU \(([A-Z]{2})\)/);
+      return cc ? 'TikTok EU (' + cc[1] + ')' : 'TikTok EU';
+    }
+    if (o === 'walmart') return 'Walmart US';
+    if (o === 'judgeme') return 'Website UK (Judge.me)';
+    if (o === 'shopify_form') {
+      if (/\(US\)/.test(s)) return 'Website US';
+      if (/\(IE\)/.test(s)) return 'Website IE';
+      if (/Murder Mystery/.test(s)) return 'MMC website';
+      return 'Website UK';
+    }
+    if (o === 'wix_mmc_form') return 'MMC website';
+    if (o === 'facebook' || o === 'instagram') {
+      var name = o.charAt(0).toUpperCase() + o.slice(1);
+      var mkt = META_PAGE[s] || null;
+      if (!mkt && /\b(US|USA)\b/i.test(s)) mkt = 'US';
+      else if (!mkt && /\bUK\b/i.test(s)) mkt = 'UK';
+      return mkt ? name + ' ' + mkt : name;
+    }
+    if (o === 'email_hey') return s === 'Murder Mystery Cases' ? 'Email (MMC)' : 'Email (hey@)';
+    return 'Unknown';
+  }
+
+  function marketplaceLabel(c) {
+    c = c || {};
+    if (c.marketplace) return String(c.marketplace);
+    return marketplaceFallback(c.origin, c.shop);
+  }
+
   root.EggsyDisplay = {
     splitDraft: splitDraft,
     tiktokCustomerAt: tiktokCustomerAt,
@@ -732,7 +799,9 @@
     fillInvoiceNumber: fillInvoiceNumber,
     isInvoiceRequest: isInvoiceRequest,
     invoiceClaim: invoiceClaim,
-    invoiceBanner: invoiceBanner
+    invoiceBanner: invoiceBanner,
+    marketplaceLabel: marketplaceLabel,
+    marketplaceOptions: MARKETPLACE_OPTIONS
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.EggsyDisplay;

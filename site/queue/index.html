@@ -31,6 +31,7 @@ td{padding:12px;border-bottom:1px solid #f3ecd9;vertical-align:top}
 tr:last-child td{border-bottom:0}
 .when{white-space:nowrap}.when small{display:block;color:var(--muted);font-size:12px}
 .tag{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;background:#f2ecdc;white-space:nowrap}
+.tag.warn{background:#fff;color:#8a5a00;box-shadow:inset 0 0 0 1.5px #e0a100}
 .r-queued{background:#dcecff}.r-auto{background:#d7f2e3;color:#1d5c3a}.r-chat{background:#FFE8A6}.r-email{background:#dff5e3}
 .cust b{display:block}.cust span{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
 .body{white-space:pre-wrap;word-wrap:break-word;line-height:1.4;max-width:520px}
@@ -72,7 +73,7 @@ tr:last-child td{border-bottom:0}
  <div class="tabs" id="tabs"></div>
  <div class="filters">
   <label class="q">Search<input id="q" type="search" placeholder="Customer, order, reply text…"></label>
-  <label>Channel<select id="ch"><option value="">All channels</option></select></label>
+  <label>Marketplace<select id="ch"><option value="">All marketplaces</option></select></label>
   <button class="btn ghost" id="clear" type="button">Clear</button>
  </div>
  <p class="count" id="count"></p>
@@ -80,13 +81,14 @@ tr:last-child td{border-bottom:0}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/cx-display.js"></script>
 <script>
 const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
 const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
 const ORIGINS={email_hey:'hey@ email',shopify_form:'Shopify form',wix_mmc_form:'MMC Wix form',tiktok_uk:'TikTok UK',tiktok_eu:'TikTok EU',tiktok_us:'TikTok US',amazon_uk:'Amazon UK',amazon_us:'Amazon US',amazon_de:'Amazon DE',amazon_fr:'Amazon FR',amazon_it:'Amazon IT',amazon_es:'Amazon ES',amazon_nl:'Amazon NL',amazon_se:'Amazon SE',amazon_pl:'Amazon PL',amazon_be:'Amazon BE',amazon_other:'Amazon (other)',walmart:'Walmart',facebook:'Facebook',instagram:'Instagram'};
 const STUCK_MS=2*3600e3;
-const COLS='id,conversation_id,origin,shop,body,status,queued_by,queued_at,sending_at,send_error,email_note,auto_sent,to_address,conversations(customer_name,customer_handle,order_number)';
+const COLS='id,conversation_id,origin,shop,body,status,queued_by,queued_at,sending_at,send_error,email_note,auto_sent,to_address,conversations(customer_name,customer_handle,order_number,marketplace,origin,shop)';
 const $=id=>document.getElementById(id);
 const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
 const okEmail=EggsyAuth.okEmail;
@@ -123,7 +125,7 @@ async function load(){
  const failed=recent.filter(r=>r.status==='failed'&&!recent.some(o=>o.conversation_id===r.conversation_id&&o.id!==r.id&&new Date(o.queued_at)>new Date(r.queued_at)));
  rows=(q.data||[]).concat(failed);
  const sel=$('ch');const cur=sel.value;sel.innerHTML='<option value="">All channels</option>';
- [...new Set(rows.map(r=>ORIGINS[r.origin]||r.origin))].sort().forEach(c=>{const o=el('option',null,c);o.value=c;sel.append(o)});sel.value=cur;
+ [...new Set(rows.map(marketOf))].sort().forEach(c=>{const o=el('option',null,c);o.value=c;sel.append(o)});sel.value=cur;
  draw();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();
 }
 function route(r){if(emailCh[r.origin]&&!r.email_note)return 'Email from hey@ (within a minute)';
@@ -133,19 +135,20 @@ const isStuck=r=>r.status!=='failed'&&Date.now()-new Date(r.queued_at)>STUCK_MS;
 function drawTabs(){const t=$('tabs');t.innerHTML='';
  const n={waiting:rows.filter(r=>r.status!=='failed').length,stuck:rows.filter(isStuck).length,failed:rows.filter(r=>r.status==='failed').length};
  [['waiting','Waiting to send'],['stuck','Waiting over 2 hours'],['failed','Failed (last 14 days)']].forEach(([k,l])=>{const b=el('button',tab===k?'on':'',l);b.type='button';b.append(el('small',null,String(n[k])));b.onclick=()=>{tab=k;draw()};t.append(b)})}
+function marketOf(r){const c=r.conversations||{};return window.EggsyDisplay?EggsyDisplay.marketplaceLabel({marketplace:c.marketplace,origin:c.origin||r.origin,shop:c.shop||r.shop}):(ORIGINS[r.origin]||r.origin||'Unknown')}
 function visible(){const q=$('q').value.trim().toLowerCase(),ch=$('ch').value;
- return rows.filter(r=>(tab==='failed'?r.status==='failed':tab==='stuck'?isStuck(r):r.status!=='failed')&&(!ch||(ORIGINS[r.origin]||r.origin)===ch)&&
-  (!q||[r.conversations&&r.conversations.customer_name,r.conversations&&r.conversations.customer_handle,r.conversations&&r.conversations.order_number,r.shop,r.body,r.queued_by].join(' ').toLowerCase().includes(q)))}
+ return rows.filter(r=>(tab==='failed'?r.status==='failed':tab==='stuck'?isStuck(r):r.status!=='failed')&&(!ch||marketOf(r)===ch)&&
+  (!q||[r.conversations&&r.conversations.customer_name,r.conversations&&r.conversations.customer_handle,r.conversations&&r.conversations.order_number,r.shop,marketOf(r),r.body,r.queued_by].join(' ').toLowerCase().includes(q)))}
 function draw(){drawTabs();const box=$('list');box.innerHTML='';const v=visible();
  $('count').textContent=v.length+(v.length===1?' reply':' replies');
  if(!v.length){const e=el('div','empty');e.append(el('b',null,tab==='failed'?'No failed replies':tab==='stuck'?'Nothing stuck':'Nothing waiting to send'),document.createTextNode(tab==='failed'?'Replies that could not be sent show here with the reason, until the ticket gets a new reply.':'Everything sent from Eggsy has gone out. See the Sent log for what went.'));box.append(e);return}
  const tb=el('table');const th=el('thead');const hr=el('tr');
- ['Sent from Eggsy (UK)','Channel','Customer','Reply','How it goes out','Status','',].forEach(h=>hr.append(el('th',null,h)));th.append(hr);tb.append(th);
+ ['Sent from Eggsy (UK)','Marketplace','Customer','Reply','How it goes out','Status','',].forEach(h=>hr.append(el('th',null,h)));th.append(hr);tb.append(th);
  const body=el('tbody');
  v.forEach(r=>{const tr=el('tr');const c=r.conversations||{};
   const w=ukWhen(r.queued_at);const c1=el('td','when');c1.dataset.k='Sent from Eggsy';c1.append(document.createTextNode(w.date+' '+w.time),el('small',null,ago(r.queued_at)));
   c1.append(el('small',null,r.auto_sent||r.queued_by==='eggsy-auto'?'Sent automatically':'by '+(r.queued_by||'?')));
-  const c2=el('td');c2.dataset.k='Channel';c2.append(el('span','tag',ORIGINS[r.origin]||r.origin||'Unknown'));if(r.shop&&r.shop!==ORIGINS[r.origin])c2.append(el('div','none',r.shop));
+  const c2=el('td');c2.dataset.k='Marketplace';const lab=marketOf(r);const tag=el('span','tag'+(String(lab).indexOf('??')>=0?' warn':''),lab);if(String(lab).indexOf('??')>=0)tag.title='Marketplace unknown – set it in the ticket';c2.append(tag);if(r.shop&&r.shop!==lab)c2.append(el('div','none',r.shop));
   const c3=el('td','cust');c3.dataset.k='Customer';c3.append(el('b',null,c.customer_name||c.customer_handle||'Unknown'));if(c.order_number)c3.append(el('span',null,'Order '+c.order_number));
   const c4=el('td');c4.dataset.k='Reply';const b=el('div','body clip',r.body||'');c4.append(b);
   if((r.body||'').length>160||(r.body||'').split('\n').length>3){const m=el('button','more','Show full reply');m.type='button';m.onclick=()=>{const open=b.classList.toggle('clip');m.textContent=open?'Show full reply':'Show less'};c4.append(m)}

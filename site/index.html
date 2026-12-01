@@ -31,6 +31,7 @@ header{display:flex;align-items:center;justify-content:space-between;padding:20p
 .hit .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .tag{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;background:#f2ecdc}
 .ch-amazon{background:#ffe9cc}.ch-tiktok{background:#e3f6f5}.ch-email{background:#e8eefc}.ch-forms{background:#eef6e2}.ch-meta{background:#fde4f1}.ch-walmart{background:#dceaff}
+.tag.warn{background:#fff;color:#8a5a00;box-shadow:inset 0 0 0 1.5px #e0a100}
 .b-inbox{background:#FFE8A6;color:#5a4300}.b-waiting{background:#e6f0ff;color:#1f3d7a}.b-resolved{background:#dff5e3;color:#1d5c2b}.b-junk{background:#eee;color:#555}
 .hit .snip{font-size:13.5px;color:#3a3746;margin-top:6px;line-height:1.35}
 .hit .ord{margin-top:4px;font-size:12.5px;color:var(--muted)}
@@ -79,6 +80,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:24px}
 <div class="chips"><span class="chip">hey@luckyegg.co</span><span class="chip">Shopify</span><span class="chip">TikTok Shop UK</span><span class="chip">TikTok Shop EU</span><span class="chip">TikTok Shop US</span><span class="chip">Amazon</span><span class="chip">Walmart</span><span class="chip">Facebook &amp; Instagram</span></div></section>
 <footer>© 2026 Lucky Egg Limited · Eggsy CX</footer>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/cx-display.js"></script>
 <script>
 // Show who is signed in, and search every ticket (Inbox, Waiting, Resolved, Junk) from here.
 (function(){try{var sb=supabase.createClient('https://xodkbmtylftfmnxfnxxf.supabase.co','sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti',{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
@@ -98,7 +100,10 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:24px}
   rows.forEach(function(r){var folder=FOLDERS[r.bucket]||['Ticket','/inbox/'];
    var a=el('a','hit');a.href=folder[1]+'?c='+encodeURIComponent(r.conversation_id);a.setAttribute('role','option');
    var top=el('div','top');top.append(el('span','name',r.customer_name||r.customer_handle||'Unknown'),el('span','when',fmt(r.last_message_at)));
-   var tags=el('div','tags');tags.append(el('span','tag ch-'+groupOf(r.origin),ORIGINS[r.origin]||r.origin||'Channel'),el('span','tag b-'+(r.bucket||''),folder[0]));
+   var label=window.EggsyDisplay?EggsyDisplay.marketplaceLabel(r):(ORIGINS[r.origin]||r.origin||'Channel');
+   var tag=el('span','tag ch-'+groupOf(r.origin)+(String(label).indexOf('??')>=0?' warn':''),label);
+   if(String(label).indexOf('??')>=0)tag.title='Marketplace unknown – set it in the ticket';
+   var tags=el('div','tags');tags.append(tag,el('span','tag b-'+(r.bucket||''),folder[0]));
    a.append(top,tags);
    if(r.order_number)a.append(el('div','ord','Order '+r.order_number));
    if(r.snippet)a.append(el('div','snip',r.snippet));
@@ -109,7 +114,15 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:24px}
   setSearchStatus('Searching…');var my=++qSeq;
   qTimer=setTimeout(function(){sb.rpc('cx_search_tickets',{p_q:q}).then(function(res){if(my!==qSeq)return;
     if(res.error){clearHits();var m=(res.error.message||'');if(res.error.code==='42501'||/permission|jwt|not authorized/i.test(m))setSearchStatus('Sign in with your @luckyegg.co account to search tickets.');else setSearchStatus('Search failed. Try again.');return}
-    drawHits(res.data||[],q)},function(){if(my!==qSeq)return;clearHits();setSearchStatus('Search failed. Try again.')})},300)}
+    var rows=res.data||[];
+    var ids=rows.map(function(r){return r.conversation_id}).filter(Boolean);
+    if(!ids.length){drawHits(rows,q);return}
+    sb.from('conversations').select('id,marketplace,shop,origin').in('id',ids).then(function(extra){
+     if(my!==qSeq)return;
+     var map={};((extra&&extra.data)||[]).forEach(function(c){map[c.id]=c});
+     rows.forEach(function(r){var c=map[r.conversation_id];if(!c)return;r.marketplace=c.marketplace;if(c.shop!=null)r.shop=c.shop;if(c.origin)r.origin=c.origin});
+     drawHits(rows,q);
+    },function(){if(my===qSeq)drawHits(rows,q)})},function(){if(my!==qSeq)return;clearHits();setSearchStatus('Search failed. Try again.')})},300)}
  var hq=document.getElementById('hq');
  hq.addEventListener('input',schedule);
  hq.addEventListener('keydown',function(e){if(e.key!=='Enter')return;var first=document.querySelector('#hresults a');if(first){e.preventDefault();location.href=first.href}});
