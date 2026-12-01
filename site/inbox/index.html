@@ -74,6 +74,10 @@ input,select{font:inherit;border:1px solid var(--line);border-radius:12px;paddin
 .invoicebanner .invrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
 .qtag{background:#dcecff}.qtag.failed{background:#ffe1e1}
 .tag.flagtag{background:#ffe1e1;color:#8a1c14}
+.tag.warn{background:#fff;color:#8a5a00;box-shadow:inset 0 0 0 1.5px #e0a100}
+.mktedit{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mktedit select{width:auto;max-width:100%;padding:4px 8px}
+.mktchange{background:none;border:0;padding:0;color:#7a5a00;font:inherit;font-size:12px;font-weight:700;cursor:pointer;text-decoration:underline}
 .flagbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#ffe1e1;color:#8a1c14;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13.5px}
 .flagbar .btn{margin-left:auto}
 .bubble .qnote{font-size:12.5px;color:#7a5a00;background:#fff3d1;border-radius:8px;padding:6px 9px;margin-top:6px;white-space:normal}
@@ -331,7 +335,7 @@ const SHORT_CH={email_hey:'Email',shopify_form:'Shopify form',wix_mmc_form:'Wix 
 function shortChannel(o){return SHORT_CH[o]||ORIGINS[o]||o}
 // Second-level filters per channel: [origin, short label, show even when empty]
 const SUBS={amazon:[['amazon_uk','UK',1],['amazon_us','US',1],['amazon_de','DE',1],['amazon_nl','NL',1],['amazon_se','SE',1],['amazon_fr','FR'],['amazon_it','IT'],['amazon_es','ES'],['amazon_pl','PL'],['amazon_be','BE'],['amazon_other','Other']],
- tiktok:[['tiktok_uk','UK',1],['tiktok_us','US',1],['tiktok_eu','EU',1]],
+ tiktok:[['tiktok_uk','UK',1],['tiktok_us','US',1],['tiktok_eu','EU (all)',1],['TikTok EU (DE)','EU · DE',1],['TikTok EU (FR)','EU · FR',1],['TikTok EU (IT)','EU · IT',1],['TikTok EU (ES)','EU · ES',1]],
  forms:[['shopify_form','Shopify',1],['wix_mmc_form','Wix MMC',1]],
  meta:[['instagram','Instagram',1],['facebook','Facebook',1]]};
 const groupOf=o=>(GROUPS.find(g=>g[0]!=='all'&&g[2](o))||['other'])[0];
@@ -537,8 +541,9 @@ function drawDraftChips(){const box=$('draftchips');box.innerHTML='';setTitle();
 // On narrow screens the chip rows scroll sideways; keep the selected chip in view.
 function keepOnVisible(row){const on=row.querySelector('.on');if(on&&row.scrollWidth>row.clientWidth)row.scrollLeft=Math.max(0,on.offsetLeft-row.offsetLeft-12)}
 function orderKey(s){return String(s||'').toLowerCase().replace(/[#\s-]+/g,'')}
-function qMatch(c,q){if(!q)return true;if([c.customer_name,c.customer_handle,c.order_number,c.subject,c.shop,c.summary,c.topic,c.overview,ORIGINS[c.origin]].join(' ').toLowerCase().includes(q)||msgHits[c.id])return true;var k=orderKey(q);if(k.length<4||!/\d/.test(k))return false;return orderKey([c.order_number,c.subject,c.summary,c.overview].join('|')).includes(k)}
-function chMatch(c){if(grp==='mmc')return !!c.is_mmc;if(c.is_mmc)return false;const g=GROUPS.find(x=>x[0]===grp)||GROUPS[0];return g[2](c.origin)&&(!sub||c.origin===sub)}
+function qMatch(c,q){if(!q)return true;var label=window.EggsyDisplay?EggsyDisplay.marketplaceLabel(c):(c.marketplace||'');var hay=[c.customer_name,c.customer_handle,c.order_number,c.subject,c.shop,c.summary,c.topic,c.overview,c.marketplace,label,ORIGINS[c.origin]].join(' ').toLowerCase();if(hay.includes(q)||msgHits[c.id])return true;var words=q.split(/[^a-z0-9]+/).filter(Boolean);if(words.length>1){var hw=hay.split(/[^a-z0-9]+/).filter(Boolean);if(words.every(w=>hw.some(x=>w.length<=2?x===w:x.indexOf(w)===0)))return true}var k=orderKey(q);if(k.length<4||!/\d/.test(k))return false;return orderKey([c.order_number,c.subject,c.summary,c.overview].join('|')).includes(k)}
+function subMatch(c){if(!sub)return true;if(String(sub).indexOf('TikTok EU (')===0)return EggsyDisplay.marketplaceLabel(c)===sub;return c.origin===sub}
+function chMatch(c){if(grp==='mmc')return !!c.is_mmc;if(c.is_mmc)return false;const g=GROUPS.find(x=>x[0]===grp)||GROUPS[0];return g[2](c.origin)&&subMatch(c)}
 // Search results on the other two pages (channel filters apply; the draft filter is Inbox-only).
 function elsewhere(){const q=$('q').value.trim().toLowerCase();if(!q)return [];return convs.filter(c=>!inMode(c)&&chMatch(c)&&qMatch(c,q)).sort((a,b)=>new Date(b.last_message_at||0)-new Date(a.last_message_at||0))}
 function visible(){const g=GROUPS.find(x=>x[0]===grp)||GROUPS[0];const q=$('q').value.trim().toLowerCase();const st='';
@@ -547,7 +552,7 @@ function visible(){const g=GROUPS.find(x=>x[0]===grp)||GROUPS[0];const q=$('q').
  if(MODE==='inbox')v.sort((a,b)=>new Date((stMap[b.id]||{}).last_customer_at||sinceOf(b)||0)-new Date((stMap[a.id]||{}).last_customer_at||sinceOf(a)||0));
  else v.sort((a,b)=>new Date(b.last_message_at||0)-new Date(a.last_message_at||0));
  return v}
-const chTag=o=>el('span','tag ch-'+groupOf(o),ORIGINS[o]||o);
+function chTag(c){const label=EggsyDisplay.marketplaceLabel(c);const warn=String(label).indexOf('??')>=0;const tag=el('span','tag ch-'+groupOf(c&&c.origin)+(warn?' warn':''),label);tag.title=warn?'Marketplace unknown – set it in the ticket':((c&&c.shop)||'');return tag}
 // List rows show a one-line overview only; the messages are shown when you open the ticket.
 function drawList(){const box=$('list');box.innerHTML='';const v=visible();const other=elsewhere();const q=$('q').value.trim();
  if(q)box.append(el('div','srch-h',v.length+' in '+MODES[MODE].title));
@@ -558,7 +563,7 @@ function drawList(){const box=$('list');box.innerHTML='';const v=visible();const
 }
 function rowFor(c,box,otherBucket){{const un=!otherBucket&&isUnread(c);const it=el('div','item'+(sel===c.id?' sel':'')+(un?' unread':''));it.tabIndex=0;it.onclick=()=>openConv(c.id,true);it.onkeydown=e=>{if(e.key==='Enter')openConv(c.id,true)};
   const l1=el('div','line1');l1.append(el('span','name',c.customer_name||c.customer_handle||'Unknown'),MODE==='inbox'?(()=>{const w=el('span','when',fmt(sinceOf(c)));w.title='Waiting for a reply since '+fmt(sinceOf(c))+' UK';return w})():el('span','when',fmt(c.last_message_at)));
-  const tags=el('div','tags');if(otherBucket)tags.append(el('span','tag bucket b-'+otherBucket,MODES[otherBucket].title));const ct=chTag(c.origin);if(c.shop)ct.title=c.shop;tags.append(ct);
+  const tags=el('div','tags');if(otherBucket)tags.append(el('span','tag bucket b-'+otherBucket,MODES[otherBucket].title));const ct=chTag(c);tags.append(ct);
   if(c.topic)tags.append(el('span','tag topic',c.topic));
   if(MODE==='inbox'&&!otherBucket){const ds=draftState(c);if(ds==='ready'){const t=el('span','tag dready','✅ Ready');t.title='Draft ready to check and send';tags.append(t)}
    else if(ds==='gaps'){const d=draftMap[c.id],bits=[];if(d.att)bits.push('photo missing');if(d.partial)bits.push('full chat not in Eggsy');if(d.acts.includes('marty'))bits.push('waiting on advice');const pa=d.acts.filter(a=>a!=='marty');if(pa.length)bits.push(pa.join(' + ')+' pending');if(d.notes)bits.push(d.notes+(d.notes===1?' note':' notes'));
@@ -634,14 +639,14 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
  document.body.classList.add('showthread');
  if(push){const u=new URLSearchParams(location.search);u.set('c',id);history.pushState({c:id},'','?'+u.toString())}
  const back=el('button','btn ghost back','← All conversations');back.onclick=()=>{if(history.state&&history.state.c)history.back();else{const u=new URLSearchParams(location.search);u.delete('c');history.pushState(null,'',location.pathname+(u.toString()?'?'+u:''));window.onpopstate()}};t.append(back);
- const h=el('div','th-head');const tg=el('div','tags');tg.append(chTag(c.origin));if(c.topic)tg.append(el('span','tag topic',c.topic));tg.append(el('span','tag st-'+c.status,STATUS[c.status]||c.status));
+ const h=el('div','th-head');const tg=el('div','tags');tg.append(chTag(c));if(c.topic)tg.append(el('span','tag topic',c.topic));tg.append(el('span','tag st-'+c.status,STATUS[c.status]||c.status));
  h.append(tg,el('h2',null,c.overview||c.subject||'(no subject)'));t.append(h);
  if(c.flag){const fb=el('div','flagbar');fb.append(el('span',null,'⚠ '+c.flag));const cb=el('button','btn ghost','Clear flag');cb.type='button';
   cb.onclick=async()=>{cb.disabled=true;const {error}=await sb.from('conversations').update({flag:null,flagged_at:null}).eq('id',c.id);if(error){alert('Could not clear: '+error.message);cb.disabled=false;return}c.flag=null;fb.remove();drawList()};fb.append(cb);t.append(fb)}
  const meta=el('div','meta');
  const add=(k,v,node)=>{const d=el('div');d.append(el('span',null,k));if(node)d.append(node);else d.append(document.createTextNode(v||'–'));meta.append(d)};
  add('Customer',(c.customer_name||'')+(c.customer_handle&&c.customer_handle!==c.customer_name?' · '+c.customer_handle:''));
- add('Channel',ORIGINS[c.origin]);add('Shop',c.shop);add('Order',c.order_number);add('Last activity',fmt(c.last_message_at)+' UK');
+ add('Marketplace',null,marketplaceField(c));add('Shop',c.shop);add('Order',c.order_number);add('Last activity',fmt(c.last_message_at)+' UK');
  const s=el('select');Object.entries(STATUS).forEach(([k,l])=>{const o=el('option',null,l);o.value=k;if(k===c.status)o.selected=true;s.append(o)});
  s.onchange=async()=>{const {error}=await sb.from('conversations').update({status:s.value}).eq('id',c.id);if(error){alert('Could not update: '+error.message);s.value=c.status}else{c.status=s.value;await refreshStates();showElsewhere(c)}};
  add('Status',null,s);t.append(meta);
@@ -721,7 +726,7 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
  if(oc.length){const w=el('div','others');w.append(el('div','hist-h','Other conversations with this customer'));
   oc.forEach(x=>{const a=el('a');a.href='?c='+x.id;a.onclick=e=>{e.preventDefault();openConv(x.id,true)};
    a.append(el('span','when',fmt(x.last_message_at)));const tg2=el('div','tags');tg2.style.cssText='display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px';
-   tg2.append(chTag(x.origin));if(x.topic)tg2.append(el('span','tag topic',x.topic));tg2.append(el('span','tag st-'+x.status,STATUS[x.status]||x.status));
+   tg2.append(chTag(x));if(x.topic)tg2.append(el('span','tag topic',x.topic));tg2.append(el('span','tag st-'+x.status,STATUS[x.status]||x.status));
    a.append(tg2,document.createTextNode(x.overview||x.subject||''));w.append(a)});t.append(w)}
  t.scrollTop=0;
 }
@@ -768,7 +773,7 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
  extra=extra||{};const atts=extra.atts||[];const threadMsgs=extra.msgs||[];
  w.append(el('h3',null,'Reply'));
  const isEmail=EMAIL_ORIGINS.includes(c.origin);const to=isEmail?(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.customer_handle||'')?c.customer_handle:''):(c.customer_handle||c.customer_name||'');
- w.append(el('div','to',[ 'Shop: '+(c.shop||'–'), to?('To: '+to):'', c.order_number?('Order: '+c.order_number):'' ].filter(Boolean).join(' · ')+(ch.how?' · '+ch.how:'')));
+ w.append(el('div','to',[ 'Marketplace: '+EggsyDisplay.marketplaceLabel(c), 'Shop: '+(c.shop||'–'), to?('To: '+to):'', c.order_number?('Order: '+c.order_number):'' ].filter(Boolean).join(' · ')+(ch.how?' · '+ch.how:'')));
  let blocked=false;
  if(isEmail&&!to){blocked=true;w.append(el('div','warn','There is no customer email address on this conversation, so a reply can’t be sent from here.'))}
  if(c.origin.startsWith('amazon')&&!c.order_number&&!(c.external_id||'').startsWith('amazon:'))w.append(el('div','warn','No Amazon order id is stored, so Eggsy may not be able to find this buyer thread.'));
@@ -1984,7 +1989,7 @@ let accessRows=[];
 function accessFor(channel){return accessRows.find(r=>r.channel===channel)||null}
 function isLocked(channel){const r=accessFor(channel);return !!(r&&r.locked_out)}
 function keysForGroup(k){return ACCESS_OF[k]||[]}
-function viewKeys(){if((grp==='tiktok'||grp==='meta')&&sub&&keysForGroup(grp).indexOf(sub)>=0)return [sub];return keysForGroup(grp)}
+function viewKeys(){if(grp==='tiktok'&&sub){if(sub==='tiktok_uk'||sub==='tiktok_us')return [sub];if(sub==='tiktok_eu'||String(sub).indexOf('TikTok EU')===0)return ['tiktok_eu']}if(grp==='meta'&&sub&&keysForGroup(grp).indexOf(sub)>=0)return [sub];return keysForGroup(grp)}
 function groupIsLocked(k){return keysForGroup(k).some(isLocked)}
 function emergMark(label){const s=el('span','emerg','!');s.title=label||'Urgent: locked out';s.setAttribute('role','img');s.setAttribute('aria-label',s.title);return s}
 function hideLockouts(){const strip=$('lockstrip');if(strip){strip.hidden=true;strip.innerHTML=''}const host=$('lockbanner');if(host){host.hidden=true;host.innerHTML=''}}
@@ -2024,7 +2029,7 @@ function drawChips(){setTitle();drawLockStrip();drawLockBanner();const side=$('c
  const shops=$('shopbar');shops.innerHTML='';
  if(grp==='tiktok'){const g=GROUPS.find(x=>x[0]==='tiktok');const tot=convs.filter(c=>inScope(c)&&!c.is_mmc&&g[2](c.origin)).length;
   const all=el('button','chip'+(!sub?' on':''),'All');all.type='button';all.append(el('small',null,tot));all.onclick=()=>setFilter('tiktok','');shops.append(all);
-  SUBS.tiktok.forEach(([o,lab])=>{const n=convs.filter(c=>inScope(c)&&!c.is_mmc&&c.origin===o).length;const b=el('button','chip'+(sub===o?' on':''),lab);b.type='button';if(isLocked(o))b.insertBefore(emergMark((ACCESS_NAME[o]||lab)+': Urgent: locked out'),b.firstChild);b.append(el('small',null,n));b.onclick=()=>setFilter('tiktok',o);shops.append(b)})}
+  SUBS.tiktok.forEach(([o,lab])=>{const eu=String(o).indexOf('TikTok EU (')===0;const n=convs.filter(c=>inScope(c)&&!c.is_mmc&&(eu?EggsyDisplay.marketplaceLabel(c)===o:c.origin===o)).length;const b=el('button','chip'+(sub===o?' on':''),lab);b.type='button';const lockKey=o==='tiktok_eu'||eu?'tiktok_eu':o;if(isLocked(lockKey))b.insertBefore(emergMark((ACCESS_NAME[lockKey]||lab)+': Urgent: locked out'),b.firstChild);b.append(el('small',null,n));b.onclick=()=>setFilter('tiktok',o);shops.append(b)})}
  const menu=$('filtermenu');menu.innerHTML='';menu.hidden=!filterOpen;
  function addItem(label,on,fn){const b=el('button','fitem'+(on?' on':''),label);b.type='button';b.onclick=e=>{e.stopPropagation();fn()};menu.append(b)}
  if(MODE==='inbox'){addItem(unreadOnly?'Unread only ✓':'Unread only',unreadOnly,()=>{unreadOnly=!unreadOnly;writeFilterUrl();drawChips();drawList()});
@@ -2036,7 +2041,7 @@ function drawChips(){setTitle();drawLockStrip();drawLockBanner();const side=$('c
  const fb=$('filterbtn');const active=!!(unreadOnly||dft||(sub&&grp!=='tiktok'));fb.classList.toggle('on',active);fb.textContent=active?'Filter · on':'Filter';
  const intro=$('pintro');
  if(MODE==='inbox'&&grp==='email')intro.textContent='Like Gmail. The customer’s email is on the right, and your reply sits underneath.';
- else if(MODE==='inbox'&&grp==='tiktok')intro.textContent='Like TikTok Shop chat. UK, US and EU are the buttons above. The order we already have sits next to the chat.';
+ else if(MODE==='inbox'&&grp==='tiktok')intro.textContent='Like TikTok Shop chat. UK, US and EU countries are the buttons above. The order we already have sits next to the chat.';
  else if(MODE==='inbox'&&grp==='amazon')intro.textContent='Like Buyer-Seller Messages, soonest reply deadline first. Amazon expects a reply within 24 hours.';
  else if(MODE==='inbox'&&grp==='mmc')intro.textContent='Murder Mystery Cases from every channel. Each row shows where it came in. A reply still goes out on that channel.';
  else if(MODE==='inbox'&&grp==='all')intro.textContent='Every channel together: email, web forms, TikTok, Amazon, Walmart and social. Newest customer message first.';
@@ -2067,7 +2072,7 @@ function rowFor(c,box,otherBucket){const un=!otherBucket&&isUnread(c);const it=e
  const line=(previewMap[c.id]&&previewMap[c.id].preview)||'';
  const prev=el('div','preview',line||'');if(!line)prev.style.display='none';
  it.append(l1,prev);
- const marks=rowMarks(c);if(marks.length||grp==='all'||grp==='mmc'){const tags=el('div','tags');if(grp==='all'||grp==='mmc'){const ct=chTag(c.origin);if(grp==='mmc')ct.textContent=shortChannel(c.origin);if(c.shop)ct.title=c.shop;tags.append(ct)}marks.forEach(f=>{const t=el('span','tag'+(f.hot?' flagtag':''),f.text);if(f.title)t.title=f.title;tags.append(t)});it.append(tags)}
+ const marks=rowMarks(c);const tags=el('div','tags');const ct=chTag(c);if(grp==='mmc'&&SHORT_CH[c.origin])ct.textContent=shortChannel(c.origin);tags.append(ct);marks.forEach(f=>{const t=el('span','tag'+(f.hot?' flagtag':''),f.text);if(f.title)t.title=f.title;tags.append(t)});it.append(tags);
  const bucketLab=otherBucket||(MODE==='inbox'&&scope==='all'&&bucketOf(c)!=='inbox'?bucketOf(c):'');
  if(bucketLab&&MODES[bucketLab]){const f=el('div','foot');f.append(el('span','tag st-'+(bucketLab==='resolved'?'resolved':'awaiting_customer'),(bucketLab==='resolved'?'✅ ':'⏳ ')+MODES[bucketLab].title));it.append(f);if(bucketLab==='resolved')it.style.opacity='.7'}
  box.append(it)}
@@ -2101,7 +2106,7 @@ function addEnglish(host,m){if(!window.EggsyDisplay||!m||m.direction==='note')re
 function orderFacts(c,msgs){const raws=(msgs||[]).map(m=>m.body_raw||'').filter(Boolean);
  if(String(c.origin).startsWith('tiktok')){const best={orderId:c.order_number||'',game:'',status:''};
   raws.forEach(raw=>{const o=EggsyDisplay.tiktokOrder(raw);if(o.orderId)best.orderId=o.orderId;if(o.game)best.game=o.game;if(o.status)best.status=o.status});return {kind:'tiktok',fields:[['Order',best.orderId],['Game',best.game],['Status',best.status]]}}
- if(String(c.origin).startsWith('amazon')){let best=EggsyDisplay.amazonOrder('',{orderNumber:c.order_number||'',marketplace:ORIGINS[c.origin]||c.shop||''});
+ if(String(c.origin).startsWith('amazon')){let best=EggsyDisplay.amazonOrder('',{orderNumber:c.order_number||'',marketplace:EggsyDisplay.marketplaceLabel(c)||c.shop||''});
   raws.forEach(raw=>{const o=EggsyDisplay.amazonOrder(raw,{orderNumber:best.orderId,marketplace:best.marketplace});if(o.orderId)best.orderId=o.orderId;if(o.game)best.game=o.game;if(o.shipped)best.shipped=o.shipped;if(o.fulfilment)best.fulfilment=o.fulfilment});
   return {kind:'amazon',fields:[['Order',best.orderId],['Marketplace',best.marketplace],['Game',best.game],['Shipped',best.shipped],['FBA or FBM',best.fulfilment]]}}
  return null}
@@ -2236,6 +2241,19 @@ async function flagReplacement(c,order,host){
   closeActModal();await reloadActions(c,host)};
  const cancel=el('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=closeActModal;
  m.bar.append(go,cancel)}
+function marketplaceField(c){const wrap=el('span','mktedit');
+ const draw=()=>{wrap.innerHTML='';wrap.append(document.createTextNode(EggsyDisplay.marketplaceLabel(c)||'–'));
+  const change=el('button','mktchange','Change');change.type='button';change.title='Set the marketplace for this ticket';
+  change.onclick=()=>{wrap.innerHTML='';const sel=el('select');sel.setAttribute('aria-label','Marketplace');
+   const cur=EggsyDisplay.marketplaceLabel(c);const opts=EggsyDisplay.marketplaceOptions.slice();if(cur&&opts.indexOf(cur)<0)opts.unshift(cur);
+   opts.forEach(l=>{const o=el('option',null,l);o.value=l;if(l===cur)o.selected=true;sel.append(o)});
+   const save=el('button','btn small','Save');save.type='button';const cancel=el('button','btn ghost small','Cancel');cancel.type='button';
+   save.onclick=async()=>{save.disabled=true;const {error}=await sb.from('conversations').update({marketplace:sel.value,marketplace_source:'manual'}).eq('id',c.id);
+    if(error){alert('Could not save marketplace: '+error.message);save.disabled=false;return}
+    c.marketplace=sel.value;c.marketplace_source='manual';openConv(c.id,false)};
+   cancel.onclick=draw;wrap.append(sel,save,cancel);sel.focus()};
+  wrap.append(change)};
+ draw();return wrap}
 async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;const picked=convs.find(x=>x.id===id);if(picked&&picked.is_mmc&&grp!=='mmc'){grp='mmc';sub='';writeFilterUrl()}drawChips();drawList();const c=convs.find(x=>x.id===id);const t=$('thread');t.innerHTML='';
  document.body.classList.add('showthread');
  if(!c){t.append(el('div','empty','That conversation could not be found.'));return}
@@ -2265,6 +2283,10 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  const style=threadKind(c.origin);
  if(style==='mail')t.append(el('h2','subjectline',c.subject||'(no subject)'));
  else t.append(el('h2','subjectline',(previewMap[c.id]&&previewMap[c.id].buyer_name)||c.customer_name||c.customer_handle||'Conversation'));
+ const mhead=el('div','th-head');const mtg=el('div','tags');mtg.append(chTag(c));mhead.append(mtg);
+ const mmeta=el('div','meta');
+ const madd=(k,v,node)=>{const d=el('div');d.append(el('span',null,k));if(node)d.append(node);else d.append(document.createTextNode(v||'–'));mmeta.append(d)};
+ madd('Marketplace',null,marketplaceField(c));madd('Shop',c.shop);mhead.append(mmeta);t.append(mhead);
  // The order card column only exists when there is an order card; otherwise the thread and reply box use the full width.
  const grid=el('div');
  const main=el('div','threadmain');const side=el('aside','ordercard');side.hidden=true;
@@ -2355,7 +2377,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  const oc=otherConvs(c);
  if(oc.length){const w=el('div','others');w.append(el('div','hist-h','Other conversations with this customer'));
   oc.forEach(x=>{const a=el('a');a.href='?c='+x.id;a.onclick=e=>{e.preventDefault();openConv(x.id,true)};
-   a.append(el('span','when',fmt(customerAt(x))));a.append(document.createTextNode(x.customer_name||x.subject||x.overview||''));w.append(a)});main.append(w)}
+   a.append(el('span','when',fmt(customerAt(x))));const tg2=el('div','tags');tg2.style.cssText='display:flex;gap:4px;flex-wrap:wrap;margin:3px 0';tg2.append(chTag(x));a.append(tg2);a.append(document.createTextNode(x.customer_name||x.subject||x.overview||''));w.append(a)});main.append(w)}
  t.scrollTop=0}
 async function refreshAfterQueue(id){await Promise.all([loadQueueSummary(),loadDrafts(),loadPreviews()]);await loadStates();EggsyNav.refreshCounts();drawChips();drawList();if(sel!==id)return;await openConv(id,false);
  const qb=document.querySelector('#thread .bubble.qqueued,#thread .mailcard.out');if(qb)qb.scrollIntoView({block:'center'})}

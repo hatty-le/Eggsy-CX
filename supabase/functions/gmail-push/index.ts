@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleForwardModes, maybeAutoForward, FUNCTION_VERSION } from "./colleague-forward.ts";
 import { isCreativeCollaboration, namedPersonSalutation } from "./mail-rules.ts";
+import { resolveTikTokBuyerShop } from "./tiktok-region.ts";
 
 const TOPIC_NAME = "projects/eggsy-cx-513616/topics/gmail-hey-inbox";
 const HEY = "hey@luckyegg.co";
@@ -270,19 +271,6 @@ function htmlToText(html: string): string {
     .trim();
 }
 
-
-/** Prefer shop_region / seller host from raw HTML or text; gmail HTML links are authoritative. */
-function extractTikTokShopRegion(raw: string): "tiktok_uk" | "tiktok_eu" | "tiktok_us" | null {
-  const text = raw || "";
-  const region = text.match(/shop_region=([A-Z]{2})/i)?.[1]?.toUpperCase();
-  if (region === "GB" || region === "UK") return "tiktok_uk";
-  if (region === "US") return "tiktok_us";
-  if (region && ["DE","FR","IT","ES","IE","NL","BE","AT","PL","SE","PT","IE"].includes(region)) return "tiktok_eu";
-  if (/seller-uk\.tiktok\.com|oec_seller_id=7495000478933682401/i.test(text)) return "tiktok_uk";
-  if (/seller-us\.tiktok\.com/i.test(text)) return "tiktok_us";
-  if (/seller-(?:eu|de|fr|it|es)\.tiktok\.com/i.test(text)) return "tiktok_eu";
-  return null;
-}
 
 function extractBody(payload?: GmailPayload): string {
   if (!payload) return "";
@@ -789,15 +777,12 @@ function classify(msg: GmailMessage, from: string, replyTo: string, subject: str
     /(?:buyer|customer)\s+message|new message from .{0,60}customer/i.test(`${subject}\n${body}`) &&
     !isAutomated(fromA, subject);
   if (tiktokBuyer) {
-    const regionOrigin = extractTikTokShopRegion(`${hay}\n${body}`)
-      || (/seller-uk\.tiktok|shop_region=GB|\b£\d|royal mail|inpost|evri|ZK\d+GB/i.test(`${hay}\n${body}`) ? "tiktok_uk" as const : null)
-      || (/@.*uk|tiktok uk|\.co\.uk/i.test(hay) ? "tiktok_uk" as const : null)
-      || (/eu|europe|seller-(?:eu|de)\.tiktok|shop_region=(?:DE|FR|IT|ES)/i.test(`${hay}\n${body}`) ? "tiktok_eu" as const : null)
-      || ("tiktok_us" as const);
-    const origin = regionOrigin;
-    const shop = origin === "tiktok_uk" ? "TikTok UK" : origin === "tiktok_eu" ? "TikTok EU" : "TikTok US";
+    // Country from shop_region stays on the shop, e.g. "TikTok EU (DE)".
+    // The letters "eu" inside another word are not Europe, and an unknown region is not TikTok US.
+    const shopHit = resolveTikTokBuyerShop(hay, body);
+    if (!shopHit) return { kind: "skip" as const, reason: "tiktok_region_unknown" };
     // TikTok buyer mail. Same post-filter MMC tagging as the other marketplace branches.
-    return { kind: "ingest" as const, origin, shop };
+    return { kind: "ingest" as const, origin: shopHit.origin, shop: shopHit.shop };
   }
 
   // Creative collaboration (illustrators, game designers) must not be dropped as junk, automated subject, or corporate mail.
@@ -1662,7 +1647,8 @@ async function processIds(sb: SupabaseClient, ids: string[], afterMs?: number) {
       const replyTo = headerValue(meta.payload?.headers, "Reply-To");
       const subject = headerValue(meta.payload?.headers, "Subject") || "(no subject)";
       const pre = classify(meta, from, replyTo, subject, meta.snippet || "");
-      if (pre.kind === "skip") {
+      // A snippet often lacks shop_region. Fetch the thread and decide from the full mail.
+      if (pre.kind === "skip" && pre.reason !== "tiktok_region_unknown") {
         counts.skipped += 1;
         continue;
       }
