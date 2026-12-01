@@ -13,9 +13,11 @@
 //     'amazon:<order>' or order_number) and inserts an outbound message, using the same
 //     convention as manual logging:
 //       author 'Lucky Egg Team (sent in Seller Central)'
-//       external_id 'amazon-msg:<order>:<ISO to the second>:seller'
-//     No sent_log row (it was not sent by Eggsy). Live drafts written before the reply are
-//     superseded so nothing repeats it.
+//       external_id 'amazon-msg:<order>:<YYYY-MM-DDTHH:MM>:seller'
+//     That minute stamp matches rows logged by hand (Seller Central time, seconds omitted).
+//     A copy is skipped when the ticket already has that author, or an outbound amazon-msg
+//     seller row, within ±2 minutes, or an id starting with the same minute. No sent_log
+//     row (it was not sent by Eggsy). Drafts are superseded only when the copy is new.
 //  3. Refund notice -> inserts a cx_actions row (type refund, status done, amount, currency,
 //     evidence gmail id) unless a refund action for that ticket is already done. A pending
 //     refund action is marked done instead of adding a second one.
@@ -72,6 +74,64 @@ export function refundAmount(raw: string): { amount: number; currency: string } 
   return { amount: Number(num), currency: CUR[sym] || sym.toUpperCase() };
 }
 
+// Manual Seller Central logs use a minute stamp and usually :00 seconds:
+// amazon-msg:<order>:2026-12-01T10:43:seller
+export const SELLER_COPY_AUTHOR = "Lucky Egg Team (sent in Seller Central)";
+const DEDUPE_WINDOW_MS = 2 * 60 * 1000;
+
+export function minuteStamp(atIso: string): string {
+  return atIso.slice(0, 16);
+}
+export function amazonCopyExternalId(order: string, atIso: string): string {
+  return `amazon-msg:${order}:${minuteStamp(atIso)}:seller`;
+}
+
+export type LoggedMessage = {
+  author?: string | null;
+  sender?: string | null;
+  direction?: string | null;
+  external_id?: string | null;
+  sent_at?: string | null;
+};
+
+function isSellerCopyAuthor(m: LoggedMessage): boolean {
+  const who = (m.author || m.sender || "").trim().toLowerCase();
+  return who === SELLER_COPY_AUTHOR.toLowerCase();
+}
+// An outbound row already stored under the amazon-msg seller id, whatever the author string is.
+function isOutboundSellerRow(m: LoggedMessage): boolean {
+  if ((m.direction || "").toLowerCase() !== "outbound") return false;
+  const id = m.external_id || "";
+  return id.startsWith("amazon-msg:") && id.endsWith(":seller");
+}
+
+// True when this copy is already on the ticket, so it must not be inserted again.
+export function replyCopyAlreadyLogged(order: string, atIso: string, existing: LoggedMessage[]): boolean {
+  const prefix = `amazon-msg:${order}:${minuteStamp(atIso)}`;
+  const atMs = Date.parse(atIso);
+  return existing.some((m) => {
+    if ((m.external_id || "").startsWith(prefix)) return true;
+    if (!isSellerCopyAuthor(m) && !isOutboundSellerRow(m)) return false;
+    const sentMs = Date.parse(m.sent_at || "");
+    return !Number.isNaN(atMs) && !Number.isNaN(sentMs) && Math.abs(sentMs - atMs) <= DEDUPE_WINDOW_MS;
+  });
+}
+
+async function loggedForDedupe(sb: SupabaseClient, conversationId: string, order: string, atIso: string): Promise<LoggedMessage[]> {
+  const atMs = Date.parse(atIso);
+  const from = new Date(atMs - DEDUPE_WINDOW_MS).toISOString();
+  const to = new Date(atMs + DEDUPE_WINDOW_MS).toISOString();
+  const prefix = `amazon-msg:${order}:${minuteStamp(atIso)}`;
+  const cols = "author, direction, external_id, sent_at";
+  const [near, prefixed] = await Promise.all([
+    sb.from("messages").select(cols).eq("conversation_id", conversationId).gte("sent_at", from).lte("sent_at", to),
+    sb.from("messages").select(cols).eq("conversation_id", conversationId).like("external_id", `${prefix}%`),
+  ]);
+  if (near.error) throw near.error;
+  if (prefixed.error) throw prefixed.error;
+  return [...(near.data || []), ...(prefixed.data || [])];
+}
+
 async function ticketFor(sb: SupabaseClient, order: string) {
   const { data } = await sb.from("conversations").select("id, status")
     .or(`external_id.eq.amazon:${order},order_number.eq.${order}`)
@@ -103,13 +163,17 @@ export async function importAmazonCopies(sb: SupabaseClient, gmailFetch: GmailFe
 
       if (isCopy) {
         const body = copyBody(raw); if (!body) { counts.unparsed++; continue; }
+        const externalId = amazonCopyExternalId(order, at);
+        const existing = await loggedForDedupe(sb, conv.id, order, at);
+        if (replyCopyAlreadyLogged(order, at, existing)) { counts.duplicate++; continue; }
         const { error } = await sb.from("messages").insert({
           conversation_id: conv.id, direction: "outbound",
-          author: "Lucky Egg Team (sent in Seller Central)", body, sent_at: at,
-          external_id: `amazon-msg:${order}:${at.slice(0, 19)}:seller`,
+          author: SELLER_COPY_AUTHOR, body, sent_at: at,
+          external_id: externalId,
         });
+        // A unique clash is the same copy again. Do not supersede drafts for it.
         if (error) { if (/duplicate/i.test(error.message)) counts.duplicate++; else throw error; continue; }
-        // A draft written before this reply would repeat or contradict it.
+        // A draft written before this new reply would repeat or contradict it.
         await sb.from("suggested_drafts").update({ superseded: true, superseded_at: new Date().toISOString() })
           .eq("conversation_id", conv.id).eq("superseded", false).lt("drafted_at", at);
         counts.replies++;

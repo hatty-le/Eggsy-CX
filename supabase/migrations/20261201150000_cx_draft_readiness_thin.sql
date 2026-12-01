@@ -13,12 +13,16 @@
 alter table public.gmail_sync_state add column if not exists amazon_copies_after timestamptz;
 
 -- Customer-facing text with bracket notes, the greeting line and the sign-off removed.
+-- Postgres has no \b word boundary (\b is a backspace). \y is the boundary, so a greeting
+-- such as "Hi Fiene," is stripped:
+--   select public.cx_draft_core_text(E'Hi Fiene,\nThanks for your order.');
+--   -- Thanks for your order.
 create or replace function public.cx_draft_core_text(p_body text)
 returns text language sql immutable set search_path to '' as $$
   select btrim(regexp_replace(regexp_replace(regexp_replace(
            coalesce(p_body, ''),
            '\[[^\]]*\]', ' ', 'g'),                                         -- notes and placeholders
-           '^\s*(hi|hello|hey|dear|beste|hallo|bonjour|hola|ciao|hej|cze[sś][cć]|добр\S*|здравствуйте)\b[^\n]*\n', '', 'i'),  -- greeting
+           '^\s*(hi|hello|hey|dear|beste|hallo|bonjour|hola|ciao|hej|cze[sś][cć]|добр\S*|здравствуйте)\y[^\n]*\n', '', 'i'),  -- greeting
            '\n\s*(best regards|kind regards|met vriendelijke groet|mit freundlichen gr|viele gr|cordialement|bien à vous|saludos|un saluto|cordiali saluti|med vänliga hälsningar|pozdrawiam|с наилучшими пожеланиями)[\s\S]*$', '', 'i'))  -- sign-off
 $$;
 
