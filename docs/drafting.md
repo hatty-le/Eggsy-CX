@@ -24,6 +24,8 @@ select public.cx_save_draft(
 );
 ```
 
+On a foreign-language ticket the English text is the draft a person edits. `body` is the customer-language translation of that English, and it is the only text that is queued or sent. `translated_from` is the English `body` was translated from. Changing `body_en` without storing a new translation leaves the draft lagging: `cx_queue_ready_draft` returns `translation_pending` and does not insert the old `body`. A save that supplies `body` and `body_en` together is one pair. The customer-language text has to be the translation of that English.
+
 `cx_save_draft` supersedes the current draft, stores the new one, and logs the follow-ups. The draft insert can auto-send when there are no blocking brackets and every existing safety hold passes: US/EU refund escalation, a reply that already went out, Amazon text that is not plain, flags, junk, a missing photo, a chat that is only an Eggsy summary, and `invoice_not_ready` when the reply says an invoice is attached but the ticket has no invoice PDF yet.
 
 `missing_actions` on `cx_draft_readiness()` is only an open "Ask Marty" follow-up, or a replacement, refund, or return the reply says is already done and that is not logged. Pending `follow_up` actions are not in that list.
