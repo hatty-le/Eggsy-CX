@@ -348,6 +348,239 @@
     return Object.keys(SIGNOFF).map(function (k) { return SIGNOFF[k]; });
   }
 
+  // English is the reply a person edits. The customer-language text is a translation of that
+  // English, and it is the only text that may be queued. These helpers are pure so the inbox
+  // pages and the tests share one rule.
+
+  var HOLDING_EN = "Hi there, thanks for your message. We'll get back to you on this shortly.";
+  var HOLDING = {
+    en: HOLDING_EN,
+    de: 'Hallo, vielen Dank für Ihre Nachricht. Wir melden uns in Kürze bei Ihnen.',
+    fr: 'Bonjour, merci pour votre message. Nous vous répondrons très prochainement.',
+    es: 'Hola, gracias por su mensaje. Le responderemos en breve.',
+    it: 'Ciao, grazie per il suo messaggio. Le risponderemo a breve.',
+    nl: 'Hallo, bedankt voor uw bericht. We nemen hier binnenkort contact met u over op.'
+  };
+
+  function normalizeDraft(text) {
+    return String(text == null ? '' : text).replace(/\r\n/g, '\n').trim();
+  }
+
+  function stripKnownSignoff(text) {
+    var src = normalizeDraft(text);
+    var best = null;
+    var bestLen = -1;
+    Object.keys(SIGNOFF).forEach(function (k) {
+      var sign = SIGNOFF[k];
+      var head = null;
+      if (src === sign) head = '';
+      else if (src.endsWith('\n\n' + sign)) head = src.slice(0, src.length - (sign.length + 2)).replace(/\s+$/, '');
+      else if (src.endsWith('\n' + sign)) head = src.slice(0, src.length - (sign.length + 1)).replace(/\s+$/, '');
+      if (head !== null && sign.length > bestLen) {
+        best = head;
+        bestLen = sign.length;
+      }
+    });
+    return best === null ? src : best;
+  }
+
+  // The translator never sees the sign-off. If the English ended with one, the customer-language
+  // text gets that language's own sign-off back, unchanged.
+  function finishTranslation(english, translated, lang) {
+    var en = normalizeDraft(english);
+    var core = stripKnownSignoff(en);
+    var had = core !== en;
+    var out = stripKnownSignoff(normalizeDraft(translated));
+    var L = langCode(lang);
+    if (had && SIGNOFF[L]) out = out ? (out + '\n\n' + SIGNOFF[L]) : SIGNOFF[L];
+    return out;
+  }
+
+  function translationRequestText(english) {
+    return stripKnownSignoff(normalizeDraft(english));
+  }
+
+  function draftStatus(english, foreign, foreignFor) {
+    if (!translationRequestText(english)) return 'empty';
+    if (foreign && normalizeDraft(foreignFor) === normalizeDraft(english)) return 'current';
+    return 'stale';
+  }
+
+  function cannedForeignReply(lang, name, order, english) {
+    var L = langCode(lang);
+    if (!L || L === 'en' || !SIGNOFF[L]) return null;
+    var want = normalizeDraft(english);
+    if (!want) return null;
+    var en = amazonTemplates('en', name, order);
+    var fr = amazonTemplates(L, name, order);
+    for (var i = 0; i < en.length; i++) {
+      if (normalizeDraft(en[i].body) === want) return fr[i].body;
+    }
+    return null;
+  }
+
+  function holdingForeign(lang, english) {
+    var L = langCode(lang);
+    if (!L || L === 'en' || !HOLDING[L]) return null;
+    var n = normalizeDraft(english);
+    var core = stripKnownSignoff(n);
+    if (core !== HOLDING_EN && n !== HOLDING_EN) return null;
+    if (core !== n) return HOLDING[L] + '\n\n' + SIGNOFF[L];
+    return HOLDING[L];
+  }
+
+  // A saved composer value from before this rule may be the customer-language text.
+  // That is not English, so it must not be loaded into the editor.
+  function savedIsForeignEdit(saved, body, bodyEn) {
+    var n = normalizeDraft(saved);
+    if (!n) return false;
+    if (n === normalizeDraft(bodyEn)) return false;
+    if (n.endsWith(SIGNOFF.en)) return false;
+    if (n === normalizeDraft(body)) return true;
+    return looksNonEnglish(n, null);
+  }
+
+  // translatedFrom undefined: the column was not loaded. null: it was loaded and the translation is not tied to body_en.
+  function storedPairTrusted(o, enNorm, foreignSaved) {
+    if (!o.body || !normalizeDraft(o.bodyEn) || normalizeDraft(o.bodyEn) !== enNorm) return false;
+    if (o.translatedFrom === undefined) return !normalizeDraft(o.savedText) || !!foreignSaved;
+    return normalizeDraft(o.translatedFrom) === enNorm;
+  }
+
+  function bootForeignDraft(o) {
+    o = o || {};
+    var saved = o.savedText == null ? '' : String(o.savedText);
+    var body = o.body == null ? '' : String(o.body);
+    var bodyEn = o.bodyEn == null ? '' : String(o.bodyEn);
+    var foreignSaved = savedIsForeignEdit(saved, body, bodyEn);
+    var english = (!foreignSaved && normalizeDraft(saved)) ? saved : bodyEn;
+    if (!normalizeDraft(english)) english = '\n\n' + SIGNOFF.en;
+    var enNorm = normalizeDraft(english);
+    var foreign = '';
+    var foreignFor = '';
+    if (!foreignSaved && o.savedForeign && normalizeDraft(o.savedForeignFor) === enNorm) {
+      foreign = String(o.savedForeign);
+      foreignFor = enNorm;
+    } else if (storedPairTrusted(o, enNorm, foreignSaved)) {
+      foreign = body;
+      foreignFor = enNorm;
+    } else if (body) {
+      foreign = body;
+      foreignFor = '';
+    }
+    return {english: english, foreign: foreign, foreignFor: foreignFor};
+  }
+
+  function createReplyTranslation(opts) {
+    opts = opts || {};
+    var lang = String(opts.lang || '');
+    var name = opts.name || '';
+    var order = opts.order || '';
+    var english = '';
+    var foreign = '';
+    var foreignFor = '';
+    var status = 'empty';
+    var error = '';
+    var listeners = [];
+    function emit() {
+      var snap = api.snapshot();
+      listeners.forEach(function (fn) { fn(snap); });
+    }
+    function known(text) {
+      return cannedForeignReply(lang, name, order, text) || holdingForeign(lang, text);
+    }
+    var api = {
+      snapshot: function () {
+        return {
+          english: normalizeDraft(english),
+          rawEnglish: english,
+          foreign: foreign,
+          foreignFor: foreignFor,
+          status: status,
+          error: error,
+          language: lang,
+          canQueue: status === 'current' && !!normalizeDraft(foreign)
+        };
+      },
+      onChange: function (fn) { listeners.push(fn); },
+      reset: function (boot) {
+        boot = boot || {};
+        english = boot.english || '';
+        foreign = boot.foreign || '';
+        foreignFor = boot.foreignFor || '';
+        error = '';
+        status = draftStatus(english, foreign, foreignFor);
+        emit();
+        return api.snapshot();
+      },
+      setEnglish: function (text) {
+        english = String(text == null ? '' : text);
+        error = '';
+        if (!lang || lang === 'en') {
+          status = 'empty';
+          foreign = '';
+          foreignFor = '';
+          emit();
+          return {action: 'idle'};
+        }
+        var canned = known(english);
+        if (canned) {
+          var changed = normalizeDraft(foreignFor) !== normalizeDraft(english) || foreign !== canned;
+          foreign = canned;
+          foreignFor = normalizeDraft(english);
+          status = draftStatus(english, foreign, foreignFor);
+          emit();
+          if (changed && status === 'current') {
+            return {action: 'ready', english: normalizeDraft(english), foreign: foreign};
+          }
+          return {action: 'idle'};
+        }
+        status = draftStatus(english, foreign, foreignFor);
+        if (status === 'empty') {
+          foreign = '';
+          foreignFor = '';
+        }
+        emit();
+        if (status === 'current' || status === 'empty') return {action: 'idle'};
+        var req = translationRequestText(english);
+        if (!req) return {action: 'idle'};
+        return {action: 'translate', english: normalizeDraft(english), text: req, target: lang};
+      },
+      markTranslating: function (requestedEnglish) {
+        if (normalizeDraft(english) !== normalizeDraft(requestedEnglish)) return false;
+        if (status === 'current' || status === 'empty') return false;
+        status = 'translating';
+        error = '';
+        emit();
+        return true;
+      },
+      accept: function (requestedEnglish, translated) {
+        if (normalizeDraft(english) !== normalizeDraft(requestedEnglish)) return false;
+        var out = finishTranslation(english, translated, lang);
+        if (!normalizeDraft(out)) {
+          status = 'error';
+          error = 'The translation came back empty.';
+          emit();
+          return false;
+        }
+        foreign = out;
+        foreignFor = normalizeDraft(english);
+        error = '';
+        status = draftStatus(english, foreign, foreignFor);
+        emit();
+        return status === 'current';
+      },
+      fail: function (requestedEnglish, message) {
+        if (normalizeDraft(english) !== normalizeDraft(requestedEnglish)) return false;
+        status = 'error';
+        error = message || 'Could not translate.';
+        emit();
+        return true;
+      }
+    };
+    return api;
+  }
+
   function moneyRound(n) {
     return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
   }
@@ -483,6 +716,15 @@
     insertAtCursor: insertAtCursor,
     appendReply: appendReply,
     replySignoffs: replySignoffs,
+    normalizeDraft: normalizeDraft,
+    stripKnownSignoff: stripKnownSignoff,
+    finishTranslation: finishTranslation,
+    translationRequestText: translationRequestText,
+    draftStatus: draftStatus,
+    cannedForeignReply: cannedForeignReply,
+    holdingForeign: holdingForeign,
+    bootForeignDraft: bootForeignDraft,
+    createReplyTranslation: createReplyTranslation,
     vatFromGross: vatFromGross,
     formatMoney: formatMoney,
     invoicePlatformLabel: invoicePlatformLabel,
