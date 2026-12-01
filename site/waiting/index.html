@@ -472,11 +472,11 @@ async function openFromUrl(){const id=new URLSearchParams(location.search).get('
  if(convs.find(c=>c.id===id))openConv(id,false);
  else{$('thread').innerHTML='';$('thread').append(el('div','empty','That conversation could not be found. It may have been deleted.'));document.body.classList.add('showthread')}}
 // Eggsy's current draft per conversation (cx_draft_readiness): "gaps" when it still has [ ] notes, a photo
-// that can't be shown, or was written without the full chat. Promising a replacement, refund or return
-// does not block Send; queueing the reply adds a pending action automatically.
+// that can't be shown, was written without the full chat, or is a thin draft. Promising a replacement,
+// refund or return does not block Send; queueing the reply adds a pending action automatically.
 async function loadDrafts(){const m={};
  const {data}=await sb.rpc('cx_draft_readiness');
- (data||[]).forEach(r=>{const acts=(r.missing_actions||[]).map(t=>t==='any'?'action':t);m[r.conversation_id]={notes:r.notes||0,acts,partial:!!r.partial_history,att:!!r.attachment_missing,gaps:(r.notes||0)>0||acts.length>0||!!r.partial_history||!!r.attachment_missing,at:r.drafted_at}});draftMap=m}
+ (data||[]).forEach(r=>{const acts=(r.missing_actions||[]).map(t=>t==='any'?'action':t);m[r.conversation_id]={notes:r.notes||0,acts,partial:!!r.partial_history,att:!!r.attachment_missing,thin:!!r.thin_draft,gaps:(r.notes||0)>0||acts.length>0||!!r.partial_history||!!r.attachment_missing||!!r.thin_draft,at:r.drafted_at}});draftMap=m}
 function draftState(c){const d=draftMap[c.id];if(!d||qmap[c.id])return 'none';return d.gaps?'gaps':'ready'}
 // ---- Unread: per person. A ticket is unread when the customer has written since you last opened it.
 // Everything before unread tracking started (10 Nov 2026, 15:00 UK) counts as read.
@@ -525,7 +525,7 @@ function drawDraftChips(){const box=$('draftchips');box.innerHTML='';setTitle();
   u.title='Customer messages you haven’t opened yet, newest first';u.append(el('small',null,n));u.onclick=()=>{unreadOnly=!unreadOnly;drawChips();drawList()};box.append(u);box.append(el('span','chipsep'))}
  [['','All drafts',''],['ready','✅ Ready','d-ready'],['gaps','⚠️ Gaps','d-gaps'],['none','No draft','']].forEach(([k,lab,cls])=>{const n=k?mc.filter(c=>draftState(c)===k).length:mc.length;
   const ch=el('button','chip '+cls+(dft===k?' on':''),lab);ch.type='button';ch.setAttribute('aria-pressed',dft===k);
-  ch.title=k==='ready'?'Eggsy’s draft has everything it needs: check it and send':k==='gaps'?'Eggsy’s draft has [ ] notes, a photo that can’t be shown, or was written without the full chat. A reply that promises a replacement, refund or return can still be sent: a pending action is added to the ticket automatically.':k==='none'?'No draft yet, or a reply is already queued':'';
+  ch.title=k==='ready'?'Eggsy’s draft has everything it needs: check it and send':k==='gaps'?'Eggsy’s draft has [ ] notes, a photo that can’t be shown, was written without the full chat, or is a thin draft. A reply that promises a replacement, refund or return can still be sent: a pending action is added to the ticket automatically.':k==='none'?'No draft yet, or a reply is already queued':'';
   ch.append(el('small',null,n));ch.onclick=()=>{dft=k;writeFilterUrl();drawChips();drawList()};box.append(ch)})}
 // On narrow screens the chip rows scroll sideways; keep the selected chip in view.
 function keepOnVisible(row){const on=row.querySelector('.on');if(on&&row.scrollWidth>row.clientWidth)row.scrollLeft=Math.max(0,on.offsetLeft-row.offsetLeft-12)}
@@ -554,8 +554,8 @@ function rowFor(c,box,otherBucket){{const un=!otherBucket&&isUnread(c);const it=
   const tags=el('div','tags');if(otherBucket)tags.append(el('span','tag bucket b-'+otherBucket,MODES[otherBucket].title));const ct=chTag(c.origin);if(c.shop)ct.title=c.shop;tags.append(ct);
   if(c.topic)tags.append(el('span','tag topic',c.topic));
   if(MODE==='inbox'&&!otherBucket){const ds=draftState(c);if(ds==='ready'){const t=el('span','tag dready','✅ Ready');t.title='Draft ready to check and send';tags.append(t)}
-   else if(ds==='gaps'){const d=draftMap[c.id],bits=[];if(d.att)bits.push('photo missing');if(d.partial)bits.push('full chat not in Eggsy');if(d.acts.includes('marty'))bits.push('waiting on advice');const pa=d.acts.filter(a=>a!=='marty');if(pa.length)bits.push(pa.join(' + ')+' pending');if(d.notes)bits.push(d.notes+(d.notes===1?' note':' notes'));
-    const t=el('span','tag dgaps','⚠️ '+bits.join(', '));t.title=(d.att?'The customer sent a photo or file that is no longer in hey@, so it can’t be shown here. Check eDesk or ask them to resend. ':'')+(d.partial?'Part of this chat is only an Eggsy summary (the platform can’t be read directly), so check the full chat on the platform before sending. ':'')+(d.acts.includes('marty')?'Sent to Marty for advice: Eggsy won’t auto-send it until someone marks Marty’s advice as answered. ':'')+(pa.length?'The draft promises a '+pa.join(' and ')+': a pending action will be added to the ticket automatically when you send. ':'')+(d.notes?'The draft has [ ] notes to fill in first.':'');tags.append(t)}}
+   else if(ds==='gaps'){const d=draftMap[c.id],bits=[];if(d.att)bits.push('photo missing');if(d.partial)bits.push('full chat not in Eggsy');if(d.acts.includes('marty'))bits.push('waiting on advice');const pa=d.acts.filter(a=>a!=='marty');if(pa.length)bits.push(pa.join(' + ')+' pending');if(d.notes)bits.push(d.notes+(d.notes===1?' note':' notes'));if(d.thin)bits.push('Thin draft');
+    const t=el('span','tag dgaps','⚠️ '+bits.join(', '));t.title=(d.att?'The customer sent a photo or file that is no longer in hey@, so it can’t be shown here. Check eDesk or ask them to resend. ':'')+(d.partial?'Part of this chat is only an Eggsy summary (the platform can’t be read directly), so check the full chat on the platform before sending. ':'')+(d.acts.includes('marty')?'Sent to Marty for advice: Eggsy won’t auto-send it until someone marks Marty’s advice as answered. ':'')+(pa.length?'The draft promises a '+pa.join(' and ')+': a pending action will be added to the ticket automatically when you send. ':'')+(d.notes?'The draft has [ ] notes to fill in first. ':'')+(d.thin?'Thin draft: a greeting, an apology and a placeholder, or a short order reply with no order number, date, amount or tracking number. Rewrite it before sending.':'');tags.append(t)}}
   if(langMap[c.id])[...langMap[c.id]].forEach(l=>{const lt=el('span','tag lang',l.toUpperCase());lt.title=langName(l)+' conversation, English translation available';tags.append(lt)});
   const ov=el('div','ov',c.overview||'No summary yet');if(!c.overview)ov.style.color='var(--muted)';
   const hit=msgHits[c.id];const snip=hit?el('div','snip','“…'+hit.trim()+'…”'):null;

@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { handleForwardModes, maybeAutoForward, FUNCTION_VERSION } from "./colleague-forward.ts";
 import { isCreativeCollaboration, namedPersonSalutation } from "./mail-rules.ts";
+import { importAmazonCopies } from "./amazon-copies.ts";
 
 const TOPIC_NAME = "projects/eggsy-cx-513616/topics/gmail-hey-inbox";
 const HEY = "hey@luckyegg.co";
@@ -1699,7 +1700,7 @@ async function maybeRenewWatch(sb: SupabaseClient, force = false) {
   const state = await getState(sb);
   const exp = state?.watch_expiration ? Date.parse(state.watch_expiration) : 0;
   if (!force && exp && exp - Date.now() > WATCH_RENEW_MS) {
-    return { renewed: false, expiration: state?.watch_expiration, error: null as string | null };
+    return { renewed: false, expiration: state?.watch_expiration || null, error: null as string | null };
   }
   const watch = await renewWatch();
   if (watch.error) {
@@ -1741,6 +1742,18 @@ async function runSync(sb: SupabaseClient, opts: { after?: string; watch?: boole
   }
 
   const processed = await processIds(sb, ids, afterMs);
+
+  // Amazon mail is filtered out of the inbox into "Amazon Emails", so the INBOX watch never
+  // sees Seller Central reply copies or refund notices. Poll that label on every sync.
+  let amazon_copies: Record<string, number> | { error: string } | undefined;
+  try {
+    const since = (state as any)?.amazon_copies_after || new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    const startedAt = new Date(Date.now() - 10 * 60 * 1000).toISOString(); // overlap; inserts are idempotent
+    amazon_copies = await importAmazonCopies(sb, gmailFetch, since);
+    await saveState(sb, { amazon_copies_after: startedAt });
+  } catch (e) {
+    amazon_copies = { error: e instanceof Error ? e.message : String(e) };
+  }
   await saveState(sb, {
     history_id: nextHistoryId,
     last_synced_at: new Date().toISOString(),
@@ -1752,7 +1765,7 @@ async function runSync(sb: SupabaseClient, opts: { after?: string; watch?: boole
   if (opts.watch !== false) {
     watch = await maybeRenewWatch(sb, opts.watch === true);
   }
-  return { ...processed, history_id: nextHistoryId, watch };
+  return { ...processed, amazon_copies, history_id: nextHistoryId, watch };
 }
 
 Deno.serve(async (req: Request) => {
