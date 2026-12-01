@@ -79,7 +79,7 @@ details.add{margin:0 0 12px}details.add summary{cursor:pointer;font-weight:600;f
  <div class="sum" id="sum"></div>
  <div class="bar">
   <div class="tabs" role="tablist"><button type="button" class="on" data-s="todo">To do</button><button type="button" data-s="done">Done</button><button type="button" data-s="cancelled">Cancelled</button><button type="button" data-s="all">All</button></div>
-  <label>Type<select id="kind"><option value="">All types</option><option value="refund">Refunds</option><option value="replacement">Replacements</option><option value="return">Returns</option></select></label>
+  <label>Type<select id="kind"><option value="">All types</option><option value="refund">Refunds</option><option value="replacement">Replacements</option><option value="return">Returns</option><option value="follow_up">Vouchers</option></select></label>
   <label>Channel<select id="chan"><option value="">All channels</option></select></label>
   <label class="q">Search<input id="q" type="search" placeholder="Customer, order number, amount, reason…"></label>
  </div>
@@ -93,8 +93,8 @@ details.add{margin:0 0 12px}details.add summary{cursor:pointer;font-weight:600;f
 const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
 const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
-const TYPE_LABEL={refund:'Refund',replacement:'Replacement',return:'Return'};
-const STATUS_LABEL={pending:'To do',created:'Logged, not yet issued',done:'Done',cancelled:'Cancelled'};
+const TYPE_LABEL={refund:'Refund',replacement:'Replacement',return:'Return',follow_up:'Voucher'};
+const STATUS_LABEL={pending:'To do',created:'Logged, not yet issued',done:'Done',cancelled:'Cancelled',expected:'Expected',received:'Received',failed:'Failed'};
 const CHANNEL={amazon_uk:'Amazon UK',amazon_us:'Amazon US',amazon_de:'Amazon DE',amazon_nl:'Amazon NL',amazon_es:'Amazon ES',amazon_fr:'Amazon FR',amazon_it:'Amazon IT',amazon_other:'Amazon (other)',tiktok_uk:'TikTok UK',tiktok_us:'TikTok US',tiktok_eu:'TikTok EU',shopify_form:'Website form',email_hey:'Email (hey@)',walmart:'Walmart',wix_mmc_form:'MMC form',facebook:'Facebook',instagram:'Instagram',other:'Other'};
 const $=id=>document.getElementById(id);
 const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
@@ -119,17 +119,22 @@ function render(session){
  if(!started){started=true;load()}
 }
 async function load(){
- const {data,error}=await sb.from('cx_actions')
-  .select('id,conversation_id,type,status,details,created_by,created_at,completed_at,updated_at,conversations(customer_name,customer_handle,origin,shop,order_number)')
-  .in('type',['refund','replacement','return']).order('created_at',{ascending:false}).limit(3000);
+ const cols='id,conversation_id,type,status,details,created_by,created_at,completed_at,updated_at,conversations(customer_name,customer_handle,origin,shop,order_number)';
+ const [rrr,vouchers]=await Promise.all([
+  sb.from('cx_actions').select(cols).in('type',['refund','replacement','return']).order('created_at',{ascending:false}).limit(3000),
+  sb.from('cx_actions').select(cols).eq('type','follow_up').eq('details->>kind','goodwill_voucher').order('created_at',{ascending:false}).limit(500)
+ ]);
+ const error=rrr.error||vouchers.error;
  if(error){$('list').innerHTML='';$('list').append(el('div','empty','Could not load: '+error.message));return}
- rows=data||[];
+ rows=(rrr.data||[]).concat(vouchers.data||[]);
+ rows.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
  const sel=$('chan');const chs=[...new Set(rows.map(r=>(r.conversations||{}).origin).filter(Boolean))].sort();
  sel.length=1;chs.forEach(o=>{const op=el('option',null,CHANNEL[o]||o);op.value=o;sel.append(op)});
  drawSum();draw()}
 const isTodo=r=>r.status==='pending'||r.status==='created';
 function drawSum(){const s=$('sum');s.innerHTML='';
- ['refund','replacement','return'].forEach(t=>{const n=rows.filter(r=>r.type===t&&isTodo(r)).length;const c=el('div','card');c.append(el('b',null,String(n)),el('span',null,TYPE_LABEL[t]+(t==='refund'?'s':t==='replacement'?'s':'s')+' to do'));s.append(c)})}
+ ['refund','replacement','return'].forEach(t=>{const n=rows.filter(r=>r.type===t&&isTodo(r)).length;const c=el('div','card');c.append(el('b',null,String(n)),el('span',null,TYPE_LABEL[t]+'s to do'));s.append(c)});
+ const vouchers=rows.filter(r=>r.type==='follow_up'&&isTodo(r)).length;const vc=el('div','card');vc.append(el('b',null,String(vouchers)),el('span',null,'Vouchers to do'));s.append(vc)}
 function money(d){const a=d.amount!=null?String(d.amount):'';const cur=d.amount_currency||d.currency||'';return a?(cur&&!/[£$€]/.test(a)?a+' '+cur:a):''}
 function summary(r){const d=r.details||{};const bits=[];
  const m=money(d);if(m)bits.push(m);
@@ -138,6 +143,13 @@ function summary(r){const d=r.details||{};const bits=[];
  const ord=d.source_order||d.original_order_id||d.platform_order_id||'';if(ord)bits.push('Order '+ord);
  if(d.shopify_order_name)bits.push('Replacement order '+d.shopify_order_name);
  if(d.address)bits.push('To: '+String(d.address).replace(/\n/g,', '));
+ const origin=(r.conversations||{}).origin||'';
+ if(origin==='tiktok_uk'||origin==='tiktok_us'){
+  if(d.return_id) bits.push('Return id '+d.return_id);
+  if(d.api_status) bits.push('API '+d.api_status);
+  if(d.customer_confirmed_at) bits.push('Customer confirmed'+(d.confirmed_by?' by '+d.confirmed_by:''));
+  if(d.kind==='goodwill_voucher') bits.push('Goodwill voucher 20%');
+ }
  return bits}
 function notes(r){const d=r.details||{};return [d.note,d.done_note].filter(Boolean)}
 function visible(){const q=$('q').value.trim().toLowerCase(),k=$('kind').value,ch=$('chan').value;
@@ -159,7 +171,9 @@ function draw(){const box=$('list');box.innerHTML='';
  ['What','Customer','Status','Logged (UK time)','Done',''].forEach(h=>hr.append(el('th',null,h)));th.append(hr);tb.append(th);
  const body=el('tbody');
  v.forEach(r=>{const c=r.conversations||{};const tr=el('tr');
-  const c1=el('td','what');c1.dataset.k='What';c1.append(el('span','tag k-'+r.type,TYPE_LABEL[r.type]||r.type));
+  const c1=el('td','what');c1.dataset.k='What';
+  const tag=r.type==='follow_up'?'Voucher':(TYPE_LABEL[r.type]||r.type);
+  c1.append(el('span','tag k-'+r.type,tag));
   const sm=summary(r);c1.append(el('b',null,sm[0]||(r.details&&r.details.source?'Promised in a reply':'No details recorded')));
   if(sm.length>1)c1.append(el('div','det',sm.slice(1).join(' · ')));
   notes(r).forEach(n=>c1.append(el('div','det',n)));

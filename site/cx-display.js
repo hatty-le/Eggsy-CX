@@ -308,6 +308,37 @@
     return 'TikTok goodwill voucher requested by ' + tidy(email);
   }
 
+  function tiktokShopOrigin(origin) {
+    return origin === 'tiktok_uk' || origin === 'tiktok_us';
+  }
+
+  // 20% of one cx_orders line price. The ticket can still edit the amount.
+  function tiktokPartialAmount(price) {
+    if (price == null || String(price).trim() === '') return '';
+    var n = Number(price);
+    if (!isFinite(n) || n < 0) return '';
+    return (Math.round(n * 20) / 100).toFixed(2);
+  }
+
+  function tiktokFulfilmentOptions() {
+    return [
+      {value: 'amazon_mcf', label: 'Amazon MCF'},
+      {value: 'finishing_line_uk', label: 'The Finishing Line UK'},
+      {value: 'forceget_us', label: 'Forceget US'}
+    ];
+  }
+
+  // Return steps, kept above the EN/DE/NL sign-off by appendReply.
+  function tiktokReturnSteps(lang) {
+    var L = langCode(lang);
+    var lines = {
+      en: 'Please request the return in this chat, then send the item back tracked with your order number inside the parcel. Reply here with the tracking number once it is on the way.',
+      de: 'Bitte beantragen Sie die Rücksendung in diesem Chat und schicken Sie den Artikel nachverfolgt zurück, mit Ihrer Bestellnummer im Paket. Antworten Sie hier mit der Sendungsnummer, sobald das Paket unterwegs ist.',
+      nl: 'Vraag de retour in deze chat aan en stuur het artikel daarna aangetekend terug, met uw bestelnummer in het pakket. Antwoord hier met het trackingnummer zodra het onderweg is.'
+    };
+    return lines[L] || lines.en;
+  }
+
   function voucherErrorMessage(error) {
     var raw = '';
     if (error && typeof error === 'object') raw = String(error.message || error.details || error.error || '');
@@ -746,6 +777,10 @@
     voucherSentence: voucherSentence,
     voucherNote: voucherNote,
     voucherErrorMessage: voucherErrorMessage,
+    tiktokShopOrigin: tiktokShopOrigin,
+    tiktokPartialAmount: tiktokPartialAmount,
+    tiktokFulfilmentOptions: tiktokFulfilmentOptions,
+    tiktokReturnSteps: tiktokReturnSteps,
     insertAtCursor: insertAtCursor,
     appendReply: appendReply,
     replySignoffs: replySignoffs,
