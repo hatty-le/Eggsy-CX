@@ -21,6 +21,29 @@ assert.strictEqual(D.discountSentence('de-DE', 'EGG-20', '20').includes('EGG-20'
 assert.strictEqual(D.discountSentence('fr', 'EGG-20', 15).includes('15'), true);
 assert.strictEqual(D.discountNote('EGG-20', 'ada@luckyegg.co'), 'Discount code EGG-20 issued by ada@luckyegg.co');
 
+const VEN = "As a gesture of goodwill, we've sent you a one-time 20% off voucher in this chat. You can claim it from the voucher card and use it on your next order in our TikTok Shop.";
+assert.strictEqual(D.voucherSentence('en'), VEN);
+assert.strictEqual(D.voucherSentence(null), VEN);
+assert.strictEqual(D.voucherSentence('pt'), VEN);
+assert.strictEqual(D.voucherSentence('en-GB'), VEN);
+assert.ok(!D.voucherSentence('en').includes('EGG-'));
+const voucherLines = {
+  de: 'Als Geste des Entgegenkommens haben wir Ihnen in diesem Chat einen einmaligen Gutschein für 20% Rabatt geschickt. Sie können ihn über die Gutscheinkarte einlösen und bei Ihrer nächsten Bestellung in unserem TikTok Shop verwenden.',
+  fr: "En geste de bonne volonté, nous vous avons envoyé dans cette conversation un bon à usage unique pour 20 % de réduction. Vous pouvez le récupérer depuis la carte du bon et l'utiliser pour votre prochaine commande sur notre TikTok Shop.",
+  es: 'Como gesto de buena voluntad, le hemos enviado en este chat un cupón de un solo uso para un 20% de descuento. Puede canjearlo desde la tarjeta del cupón y usarlo en su próximo pedido en nuestra TikTok Shop.',
+  it: 'Come gesto di buona volontà, le abbiamo inviato in questa chat un buono monouso per uno sconto del 20%. Può riscattarlo dalla scheda del buono e usarlo per il suo prossimo ordine sul nostro TikTok Shop.',
+  nl: 'Als gebaar van goede wil hebben we u in deze chat een eenmalige voucher voor 20% korting gestuurd. U kunt deze claimen via de voucherkaart en gebruiken voor uw volgende bestelling in onze TikTok Shop.'
+};
+Object.keys(voucherLines).forEach(function (lang) {
+  assert.strictEqual(D.voucherSentence(lang), voucherLines[lang], lang);
+  assert.ok(/20\s*%/.test(voucherLines[lang]), lang + ' keeps 20%');
+  assert.notStrictEqual(voucherLines[lang], VEN);
+});
+assert.strictEqual(D.voucherNote('ada@luckyegg.co'), 'TikTok goodwill voucher requested by ada@luckyegg.co');
+assert.ok(/Sign in again/.test(D.voucherErrorMessage({message: 'cx_request_tiktok_voucher: sign in to request a TikTok voucher'})));
+assert.ok(/only for TikTok Shop/.test(D.voucherErrorMessage({message: 'cx_request_tiktok_voucher: only TikTok Shop tickets can request this voucher'})));
+assert.ok(/Nothing was added to the reply/.test(D.voucherErrorMessage('')));
+
 assert.strictEqual(
   D.discountErrorMessage({message: 'cx_issue_discount_code: no unissued discount codes left'}),
   'No discount codes are left. Nothing was added to the reply.'
@@ -63,19 +86,36 @@ pages.slice(1).forEach(function (html, i) {
   assert.strictEqual(html, pages[0], 'ticket page ' + i + ' drifted from inbox');
 });
 const html = pages[0];
-assert.ok(!/function issueDiscountCode[\s\S]*?reply_queue/.test(html.slice(html.indexOf('async function issueDiscountCode'), html.indexOf('async function recordExistingOrder'))), 'issuing a code must not queue a send');
+const issueFn = html.slice(html.indexOf('async function issueDiscountCode'), html.indexOf('function conversationRoot'));
+assert.ok(!/function issueDiscountCode[\s\S]*?reply_queue/.test(issueFn), 'issuing a code must not queue a send');
 assert.ok(html.includes("Discount code (20%)"));
+assert.ok(html.includes("Discount voucher (20%)"));
 assert.ok(html.includes("Issue a one-use 20% code for this customer?"));
 assert.ok(html.includes("sb.rpc('cx_issue_discount_code',{p_conversation_id:c.id})"));
+assert.ok(html.includes("sb.rpc('cx_request_tiktok_voucher',{p_conversation_id:c.id})"));
 assert.ok(html.includes("cx_discount_codes"));
+assert.ok(html.includes('cx_voucher_requests'));
+assert.ok(html.includes('id="voucher-status"') || html.includes("vStat.id='voucher-status'"));
 assert.ok(html.includes('issued_conversation_id'));
 assert.ok(html.includes('Amazon replies may not contain discount codes.'));
 assert.ok(html.includes("startsWith('amazon')"));
 assert.ok(html.includes('note:discount:'));
-const fn = html.slice(html.indexOf('async function issueDiscountCode'), html.indexOf('async function recordExistingOrder'));
+assert.ok(html.includes('TikTok goodwill voucher: pending'));
+assert.ok(html.includes('TikTok goodwill voucher: sent'));
+assert.ok(html.includes('TikTok goodwill voucher: failed'));
+const fn = issueFn;
 assert.ok(fn.includes('confirm(ask)'));
 assert.ok(!fn.includes('reply_queue'));
 assert.ok(fn.includes('placeInReply'));
 assert.ok(fn.includes('cx_log_action_note'));
+assert.ok(fn.includes("/^tiktok/i.test(String(c.origin||''))"));
+const vfn = html.slice(html.indexOf('async function requestTiktokVoucher'), html.indexOf('async function recordExistingOrder'));
+assert.ok(vfn.includes('confirm(ask)'));
+assert.ok(vfn.includes('placeInReply'));
+assert.ok(vfn.includes("sb.rpc('cx_request_tiktok_voucher',{p_conversation_id:c.id})"));
+assert.ok(!vfn.includes('cx_issue_discount_code'));
+assert.ok(!vfn.includes('cx_discount_codes'));
+assert.ok(!vfn.includes(".from('reply_queue')"));
+assert.ok(!vfn.includes('.insert('));
 
 console.log('discount tests ok');
