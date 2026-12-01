@@ -355,7 +355,11 @@ async function fetchAll(build,cap){const page=1000,rows=[],stop=cap||20000;
  for(let from=0;rows.length<stop;from+=page){const {data,error}=await build(from,from+page-1);
   if(error)return {data:null,error};const batch=data||[];rows.push(...batch);if(batch.length<page)break}
  return {data:rows,error:null}}
-async function loadStates(){const {data,error}=await fetchAll((from,to)=>sb.from('cx_conversation_state').select('conversation_id,bucket,last_customer_at,last_reply_at,needs_reply_since').order('conversation_id').range(from,to));
+async function loadStates(){
+ // One call (cx_states_json) instead of paging the view; falls back to paging if it isn't available.
+ const one=await sb.rpc('cx_states_json');
+ if(!one.error&&Array.isArray(one.data)){const m={};one.data.forEach(a=>{m[a[0]]={conversation_id:a[0],bucket:a[1],last_customer_at:a[2],last_reply_at:a[3],needs_reply_since:a[4]}});stMap=m;return}
+ const {data,error}=await fetchAll((from,to)=>sb.from('cx_conversation_state').select('conversation_id,bucket,last_customer_at,last_reply_at,needs_reply_since').order('conversation_id').range(from,to));
  if(error){console.warn('state',error.message);return}stMap={};(data||[]).forEach(r=>{stMap[r.conversation_id]=r})}
 
 // ---- Ask Marty: copies a ready Slack message for Marty, opens his DM, and logs an open "advice" follow-up.
