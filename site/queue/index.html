@@ -108,7 +108,7 @@ function render(session){
  if(!okEmail(email)){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;EggsyAuth.reject(sb,email,setMsg);return}
  ME=String(email).toLowerCase();EggsyNav.setUser(email,()=>sb.auth.signOut(),sb);EggsyNav.takeReturn();
  $('auth').style.display='none';$('app').style.display='block';
- if(!started){started=true;load();setInterval(load,60000)}
+ if(!started){started=true;load();setInterval(()=>{if(!document.hidden)load()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})}
 }
 async function load(){
  const since=new Date(Date.now()-14*864e5).toISOString();

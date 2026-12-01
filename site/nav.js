@@ -69,14 +69,14 @@ var KEY='eggsy_return';
 var countSb=null,countTimer=null;
 function setCounts(c){Object.keys(badges).forEach(function(k){badges[k].textContent=(c&&c[k]!=null)?String(c[k]):''})}
 // Inbox / Waiting / Resolved counts come from the staff-only cx_bucket_counts() function (RLS applies).
-function refreshCounts(){if(!countSb)return Promise.resolve();return countSb.rpc('cx_bucket_counts').then(function(r){if(r&&!r.error)setCounts(r.data)},function(){})}
+function refreshCounts(){if(!countSb||document.hidden)return Promise.resolve();return countSb.rpc('cx_bucket_counts').then(function(r){if(r&&!r.error)setCounts(r.data)},function(){})}
 window.EggsyNav={
  pages:PAGES,
  setCounts:setCounts,
  refreshCounts:refreshCounts,
  setUser:function(email,signOut,sb){user.innerHTML='';
   if(!email){user.style.display='none';countSb=null;setCounts(null);if(countTimer){clearInterval(countTimer);countTimer=null}return}
-  if(sb){countSb=sb;refreshCounts();if(!countTimer)countTimer=setInterval(refreshCounts,60000)}
+  if(sb){countSb=sb;refreshCounts();if(!countTimer){countTimer=setInterval(refreshCounts,60000);document.addEventListener('visibilitychange',function(){if(!document.hidden)refreshCounts()})}}
   user.style.display='block';var s=document.createElement('div');s.textContent='Signed in as';var e=document.createElement('div');e.className='enav-email';e.textContent=email;user.appendChild(s);user.appendChild(e);
   if(signOut){var b=document.createElement('button');b.type='button';b.textContent='Sign out';b.onclick=signOut;user.appendChild(b)}},
  // Remember where to come back to after Google sign-in (backup for the redirect URL itself).
