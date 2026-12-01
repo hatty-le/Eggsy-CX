@@ -5,7 +5,7 @@ const D = require('../site/cx-display.js');
 
 const EN_SIGN = 'Best regards,\nThe Lucky Egg Team';
 const DE_SIGN = 'Mit freundlichen Grüßen,\nIhr Lucky Egg Team';
-const NL_SIGN = 'Met vriendelijke groet,\nHet Lucky Egg-team';
+const NL_SIGN = 'Met vriendelijke groet,\nHet Lucky Egg Team';
 
 function boot(opts) {
   return D.bootForeignDraft(opts || {});

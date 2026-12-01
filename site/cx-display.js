@@ -182,7 +182,7 @@
     fr: 'Cordialement,\nL\'équipe Lucky Egg',
     es: 'Saludos cordiales,\nEl equipo de Lucky Egg',
     it: 'Cordiali saluti,\nIl team di Lucky Egg',
-    nl: 'Met vriendelijke groet,\nHet Lucky Egg-team'
+    nl: 'Met vriendelijke groet,\nHet Lucky Egg Team'
   };
 
   function hi(lang, name) {
