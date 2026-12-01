@@ -529,7 +529,8 @@ function drawDraftChips(){const box=$('draftchips');box.innerHTML='';setTitle();
   ch.append(el('small',null,n));ch.onclick=()=>{dft=k;writeFilterUrl();drawChips();drawList()};box.append(ch)})}
 // On narrow screens the chip rows scroll sideways; keep the selected chip in view.
 function keepOnVisible(row){const on=row.querySelector('.on');if(on&&row.scrollWidth>row.clientWidth)row.scrollLeft=Math.max(0,on.offsetLeft-row.offsetLeft-12)}
-function qMatch(c,q){return !q||[c.customer_name,c.customer_handle,c.order_number,c.subject,c.shop,c.summary,c.topic,c.overview,ORIGINS[c.origin]].join(' ').toLowerCase().includes(q)||!!msgHits[c.id]}
+function orderKey(s){return String(s||'').toLowerCase().replace(/[#\s-]+/g,'')}
+function qMatch(c,q){if(!q)return true;if([c.customer_name,c.customer_handle,c.order_number,c.subject,c.shop,c.summary,c.topic,c.overview,ORIGINS[c.origin]].join(' ').toLowerCase().includes(q)||msgHits[c.id])return true;var k=orderKey(q);if(k.length<4||!/\d/.test(k))return false;return orderKey([c.order_number,c.subject,c.summary,c.overview].join('|')).includes(k)}
 function chMatch(c){if(grp==='mmc')return !!c.is_mmc;if(c.is_mmc)return false;const g=GROUPS.find(x=>x[0]===grp)||GROUPS[0];return g[2](c.origin)&&(!sub||c.origin===sub)}
 // Search results on the other two pages (channel filters apply; the draft filter is Inbox-only).
 function elsewhere(){const q=$('q').value.trim().toLowerCase();if(!q)return [];return convs.filter(c=>!inMode(c)&&chMatch(c)&&qMatch(c,q)).sort((a,b)=>new Date(b.last_message_at||0)-new Date(a.last_message_at||0))}
