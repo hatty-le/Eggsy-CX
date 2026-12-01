@@ -1,6 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { SHOP, lookupShopifyOrder, shopify, shopifyToken } from "../_shared/shopify-order.ts";
+import { createShopifyTokenStore, scrubSecrets } from "./shopify-token.ts";
 
+const SHOP = Deno.env.get("SHOPIFY_STORE_DOMAIN") || "lucky-egg-ltd.myshopify.com";
+const API = "2025-10";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -36,6 +38,73 @@ async function authorize(req: Request): Promise<Staff | Response> {
   const email = (data?.user?.email || "").toLowerCase();
   if (error || !email.endsWith("@luckyegg.co")) return json({ ok: false, error: "unauthorized" }, 401);
   return { email, jwt, hook: false };
+}
+
+const shopifyTokens = createShopifyTokenStore({
+  shop: SHOP,
+  readEnv: (name) => Deno.env.get(name),
+  readVaultAdminToken: async () => {
+    const { data, error } = await admin.rpc("cx_shopify_admin_token");
+    if (error || data == null) return null;
+    return String(data);
+  },
+  readVaultClientCredentials: async () => {
+    const { data, error } = await admin.rpc("cx_shopify_client_credentials");
+    if (error) {
+      const missing = /could not find the function|PGRST202|schema cache/i.test(error.message || "");
+      return {
+        clientId: null,
+        clientSecret: null,
+        error: missing ? null : "Could not read Shopify client credentials from Vault.",
+      };
+    }
+    let row: { client_id?: unknown; client_secret?: unknown } = {};
+    if (typeof data === "string") {
+      try { row = JSON.parse(data) as { client_id?: unknown; client_secret?: unknown }; } catch { row = {}; }
+    } else if (data && typeof data === "object") {
+      row = data as { client_id?: unknown; client_secret?: unknown };
+    }
+    return {
+      clientId: typeof row.client_id === "string" ? row.client_id : null,
+      clientSecret: typeof row.client_secret === "string" ? row.client_secret : null,
+      error: null,
+    };
+  },
+});
+
+function shopifyGraphqlError(body: { errors?: unknown }, status: number, token: string): string {
+  const errors = body?.errors;
+  let msg = "";
+  if (Array.isArray(errors)) {
+    msg = errors.map((e: { message?: string }) => e?.message || "").filter(Boolean).join("; ");
+  } else if (typeof errors === "string") {
+    msg = errors;
+  }
+  return scrubSecrets(msg || `Shopify HTTP ${status}`, [token]);
+}
+
+async function shopify(query: string, variables: Record<string, unknown> = {}, refresh = false) {
+  const auth = await shopifyTokens.get({ forceRefresh: refresh });
+  if (!auth.token) {
+    return { ok: false as const, error: auth.error || "not_configured", userErrors: [] as { message: string }[] };
+  }
+  const res = await fetch(`https://${SHOP}/admin/api/${API}/graphql.json`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": auth.token },
+    body: JSON.stringify({ query, variables }),
+  });
+  if (res.status === 401 && auth.source === "client_credentials" && !refresh) {
+    shopifyTokens.invalidate();
+    try { await res.body?.cancel(); } catch { /* ignore */ }
+    return shopify(query, variables, true);
+  }
+  const raw = await res.text();
+  let body: any = {};
+  try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
+  if (!res.ok || body.errors) {
+    return { ok: false as const, error: shopifyGraphqlError(body, res.status, auth.token), userErrors: [] as { message: string }[] };
+  }
+  return { ok: true as const, data: body.data };
 }
 
 function countryCode(v: string) {
@@ -87,7 +156,7 @@ async function logNote(staff: Staff, conversationId: string, body: string, ext?:
 }
 
 async function loadConversation(id: string) {
-  const { data, error } = await admin.from("conversations").select("id,origin,shop,order_number,customer_name,customer_handle,external_id").eq("id", id).maybeSingle();
+  const { data, error } = await admin.from("conversations").select("id,origin,shop,order_number,customer_name,customer_handle,external_id,subject").eq("id", id).maybeSingle();
   if (error || !data) return null;
   return data;
 }
@@ -97,6 +166,29 @@ const SEARCH_Q = `query Search($q: String!) {
     nodes {
       title status
       variants(first: 30) { nodes { id title sku price } }
+    }
+  }
+}`;
+
+const ORDER_LOOKUP = `query Lookup($q: String!) {
+  orders(first: 8, query: $q, sortKey: CREATED_AT, reverse: true) {
+    nodes {
+      id name createdAt cancelledAt email displayFinancialStatus displayFulfillmentStatus
+      currentTotalPriceSet { shopMoney { amount currencyCode } }
+      shippingAddress { firstName lastName address1 address2 city province provinceCode zip country countryCodeV2 phone company }
+      lineItems(first: 50) {
+        nodes {
+          id title sku quantity refundableQuantity
+          variant { id }
+          originalUnitPriceSet { shopMoney { amount currencyCode } }
+        }
+      }
+      fulfillments(first: 10) {
+        status displayStatus createdAt inTransitAt deliveredAt
+        trackingInfo { number url company }
+        events(first: 30) { nodes { status happenedAt message city country } }
+      }
+      fulfillmentOrders(first: 8) { nodes { status requestStatus assignedLocation { name } } }
     }
   }
 }`;
@@ -151,9 +243,16 @@ const REFUND_CREATE = `mutation Refund($input: RefundInput!) {
   }
 }`;
 
+function orderSearchQuery(raw: string) {
+  const n = (raw || "").trim().replace(/^#/, "");
+  if (!n) return "";
+  if (/^\d+$/.test(n)) return `name:#${n}`;
+  return `name:${n}`;
+}
+
 async function searchProducts(q: string) {
-  const token = await shopifyToken();
-  if (!token) return { ok: false, error: "not_configured", products: [] };
+  const auth = await shopifyTokens.get();
+  if (!auth.token) return { ok: false, error: auth.error || "not_configured", products: [] };
   const query = (q || "").trim() ? `${q.trim()} status:active` : "status:active";
   const res = await shopify(SEARCH_Q, { q: query });
   if (!res.ok) return { ok: false, error: res.error, products: [] };
@@ -170,10 +269,343 @@ async function searchProducts(q: string) {
   return { ok: true, products };
 }
 
+type TrackEvent = { status?: string; happenedAt?: string; message?: string | null; city?: string | null; country?: string | null };
+type Fulfil = {
+  status?: string; displayStatus?: string; createdAt?: string; inTransitAt?: string | null; deliveredAt?: string | null;
+  trackingInfo?: { number?: string; url?: string; company?: string }[];
+  events?: { nodes?: TrackEvent[] };
+};
+
+function trackingUrl(company: string, number: string, url?: string) {
+  if (url) return url;
+  if (!number) return "";
+  if (/royal\s*mail/i.test(company)) return `https://www.royalmail.com/track-your-item#/tracking-results/${encodeURIComponent(number)}`;
+  return "";
+}
+
+/** Latest fulfilment / tracking state for a Shopify order (read-only). */
+function deliverySummary(order: any) {
+  if (!order) return null;
+  const now = Date.now();
+  const fuls: Fulfil[] = (order.fulfillments || []).filter((f: Fulfil) => f && f.status !== "CANCELLED");
+  fuls.sort((a, b) => Date.parse(b.createdAt || "") - Date.parse(a.createdAt || ""));
+  const f = fuls[0];
+  const fo = order.fulfillmentOrders?.nodes || [];
+  const location = fo[0]?.assignedLocation?.name || null;
+  const ageHours = order.createdAt ? (now - Date.parse(order.createdAt)) / 36e5 : null;
+  const base = {
+    order_name: order.name,
+    placed_at: order.createdAt,
+    age_hours: ageHours == null ? null : Math.round(ageHours),
+    cancelled: !!order.cancelledAt,
+    fulfillment_status: order.displayFulfillmentStatus,
+    financial_status: order.displayFinancialStatus,
+    location,
+    ship_country: order.shippingAddress?.countryCodeV2 || null,
+    ship_city: order.shippingAddress?.city || null,
+    fulfillment_order_status: fo.map((x: { status: string }) => x.status),
+  };
+  if (!f) return { ...base, shipped: false, carrier: null, tracking_number: null, tracking_url: null, latest: null, days_since_latest: null };
+  const info = (f.trackingInfo || []).find((t) => t.number) || (f.trackingInfo || [])[0] || {};
+  const evs = (f.events?.nodes || []).slice().sort((a, b) => Date.parse(b.happenedAt || "") - Date.parse(a.happenedAt || ""));
+  const ev = evs[0];
+  const latest = ev
+    ? { status: ev.status || f.displayStatus || f.status, at: ev.happenedAt, message: ev.message || null, place: [ev.city, ev.country].filter(Boolean).join(", ") || null, country: ev.country || null, source: "carrier_event" }
+    : { status: f.deliveredAt ? "DELIVERED" : (f.inTransitAt ? "IN_TRANSIT" : (f.displayStatus || f.status || "FULFILLED")), at: f.deliveredAt || f.inTransitAt || f.createdAt, message: null, place: null, country: null, source: "fulfilment" };
+  const latestAt = latest.at ? Date.parse(latest.at) : NaN;
+  return {
+    ...base,
+    shipped: true,
+    shipped_at: f.createdAt,
+    fulfilment_display_status: f.displayStatus || f.status,
+    carrier: info.company || null,
+    tracking_number: info.number || null,
+    tracking_url: trackingUrl(info.company || "", info.number || "", info.url) || null,
+    delivered_at: f.deliveredAt || (latest.status === "DELIVERED" ? latest.at : null),
+    latest,
+    days_since_latest: isNaN(latestAt) ? null : Math.floor((now - latestAt) / 864e5),
+  };
+}
+
+/** Hatty 25 Nov 2026: a website order number is often only in the email subject ("#11421", "Re: Order #11810
+ *  confirmed") or the message, not in conversations.order_number. Pull it out so the lookup uses it. */
+function orderNumberFromText(...texts: (string | null | undefined)[]) {
+  for (const t of texts) {
+    const s = String(t || "");
+    const m = s.match(/#\s?(\d{4,6})\b/) || s.match(/\border\s*(?:number|no\.?|num|ref)?\s*(?:is|:)?\s*#?\s?(\d{5})\b/i);
+    if (m) return m[1];
+  }
+  return "";
+}
+
+function lookupQueries(conv: any, name?: string, inbound?: string) {
+  const qs: { q: string; by: string }[] = [];
+  const byName = orderSearchQuery(name || conv?.order_number || "");
+  if (byName) qs.push({ q: byName, by: "order_number" });
+  if (!name && !conv?.order_number) {
+    const fromText = orderNumberFromText(conv?.subject, inbound);
+    if (fromText) qs.push({ q: orderSearchQuery(fromText), by: "order_number_in_message" });
+  }
+  const email = String(conv?.customer_handle || "").trim().toLowerCase();
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) qs.push({ q: `email:"${email.replace(/"/g, "")}"`, by: "email" });
+  return qs;
+}
+
+const norm = (x: unknown) => String(x || "").toLowerCase().normalize("NFKD").replace(/[^a-z]/g, "");
+
+/** Last resort when neither the order number nor the email matches (typo'd checkout email, form sent from
+ *  another address): one recent order whose shipping name is the customer's full name. Only counts when it is
+ *  the only such order and the email's local part also matches; otherwise a person picks the order. */
+async function lookupByCustomerName(conv: any) {
+  const full = String(conv?.customer_name || "").trim().split(/\s+/).filter((w) => w.length > 1);
+  if (full.length < 2) return null;
+  const first = full[0], last = full[full.length - 1];
+  const since = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  const clean = (w: string) => w.replace(/[^\p{L}'-]/gu, "");
+  const res = await shopify(ORDER_LOOKUP, { q: `${clean(first)} ${clean(last)} created_at:>=${since}` });
+  if (!res.ok) return null;
+  const nodes = (res.data.orders?.nodes || []).filter((o: any) =>
+    norm(o.shippingAddress?.firstName) === norm(first) && norm(o.shippingAddress?.lastName) === norm(last));
+  if (nodes.length !== 1) return null;
+  const local = (e: unknown) => String(e || "").toLowerCase().split("@")[0];
+  const handle = String(conv?.customer_handle || "");
+  const emailLocalMatch = handle.includes("@") && local(nodes[0].email) === local(handle);
+  return { order: nodes[0], emailLocalMatch };
+}
+
+async function latestInboundBody(conversationId: string) {
+  const { data } = await admin.from("messages").select("body").eq("conversation_id", conversationId).eq("direction", "inbound").order("sent_at", { ascending: false }).limit(1);
+  return String(data?.[0]?.body || "");
+}
+
 async function lookupOrder(conversationId: string, name?: string) {
   const conv = await loadConversation(conversationId);
-  const result = await lookupShopifyOrder(name || conv?.order_number || "");
-  return { ...result, conversation: conv };
+  const auth = await shopifyTokens.get();
+  if (!auth.token) return { ok: false, error: auth.error || "not_configured", order: null, conversation: conv };
+  const inbound = name || conv?.order_number ? "" : await latestInboundBody(conversationId);
+  const qs = lookupQueries(conv, name, inbound);
+  for (const { q, by } of qs) {
+    const res = await shopify(ORDER_LOOKUP, { q });
+    if (!res.ok) return { ok: false, error: res.error, order: null, conversation: conv };
+    const nodes = res.data.orders?.nodes || [];
+    if (nodes.length) {
+      return { ok: true, matched_by: by, order: nodes[0], orders: nodes, delivery: deliverySummary(nodes[0]), conversation: conv };
+    }
+  }
+  if (!name) {
+    const hit = await lookupByCustomerName(conv);
+    if (hit) {
+      return { ok: true, matched_by: hit.emailLocalMatch ? "customer_name_and_email_name" : "customer_name_only", order: hit.order, orders: [hit.order], delivery: deliverySummary(hit.order), conversation: conv };
+    }
+  }
+  return { ok: true, order: null, orders: [], delivery: null, conversation: conv };
+}
+
+const WISMO_AUTHOR = "Eggsy (Shopify lookup)";
+
+function dmy(iso?: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-GB", { timeZone: "Europe/London", day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function humanStatus(s?: string | null) {
+  const map: Record<string, string> = {
+    LABEL_PRINTED: "Label printed, waiting for the carrier to collect it",
+    LABEL_PURCHASED: "Label created, waiting for the carrier to collect it",
+    CONFIRMED: "Dispatched, waiting for the carrier's first scan",
+    FULFILLED: "Dispatched, waiting for the carrier's first scan",
+    SUCCESS: "Dispatched, waiting for the carrier's first scan",
+    READY_FOR_PICKUP: "Ready for collection",
+    PICKED_UP: "Collected by the carrier",
+    CARRIER_PICKED_UP: "Collected by the carrier",
+    IN_TRANSIT: "In transit",
+    OUT_FOR_DELIVERY: "Out for delivery",
+    ATTEMPTED_DELIVERY: "Delivery attempted",
+    DELAYED: "Delayed",
+    DELIVERED: "Delivered",
+    FAILURE: "Delivery problem",
+  };
+  const k = String(s || "").toUpperCase();
+  return map[k] || k.toLowerCase().replace(/_/g, " ");
+}
+
+/** Hatty 25 Nov 2026: never write holding lines ("we're checking"); state the looked-up facts.
+ *  Build the reply (or a gap note) for a where's-my-order ticket from the Shopify lookup. Follows the KB
+ *  "Greenlit auto-send replies" type 1 and "Shipping and delivery" rules: status only; no refund, replacement
+ *  or delivery-date promises; failed / stuck / cancelled / wrong-country tracking go to a person.
+ *  Hatty 25 Nov 2026 (t589u): delivered is easy: say it shows delivered, ask them to check around and with
+ *  neighbours, and to let us know if they can't find it. That reply is complete and auto-queues. */
+function wismoDraft(firstName: string, order: any, d: any, opts: { asksRefund?: boolean } = {}) {
+  let draft = wismoDraftBase(firstName, order, d);
+  // An order that only went out after a week or more gets an apology, not just "good news".
+  const lateDays = Math.floor((d.age_hours ?? 0) / 24);
+  if (draft.complete && d.shipped && lateDays >= 7 && draft.facts && (draft.facts as Record<string, unknown>).shipping_status !== "delivered"
+      && d.shipped_at && Date.now() - Date.parse(d.shipped_at) < 3 * 864e5) {
+    const parts = draft.body.split("\n\n");
+    parts[1] = `Thank you for getting in touch about your order ${order.name}, and we're really sorry it has taken so long to reach you.`;
+    parts[2] = parts[2].replace(/^Good news: it's on its way/, "It has now been dispatched and is on its way");
+    draft = { ...draft, body: parts.join("\n\n") };
+  }
+  if (!opts.asksRefund || !draft.complete) return draft;
+  // Hatty 25 Nov 2026: "where's my order, send it now or I want a refund" tickets still get the Shopify lookup.
+  // Delivered keeps the simple neighbours reply (t589u). A very late order (placed 14+ days ago) that is now on
+  // its way gets the status plus an apology and her choice of a refund (KB 5.13 very late). Anything else where
+  // the customer asked for a refund keeps the looked-up facts but waits for a person to decide.
+  const facts: Record<string, unknown> = { ...(draft.facts as Record<string, unknown>), customer_asked_refund: true };
+  if (facts.shipping_status === "delivered") return { ...draft, facts };
+  const ageDays = Math.floor((d.age_hours ?? 0) / 24);
+  if (d.shipped && ageDays >= 14) {
+    const parts = draft.body.split("\n\n");
+    const signIdx = parts.findIndex((p: string) => p.startsWith("If you have any other questions"));
+    parts[1] = `Thank you for getting in touch about your order ${order.name}, and we're really sorry it has taken so long to reach you.`;
+    parts.splice(signIdx, 0, "If you'd still prefer a refund instead, just reply to this email and we'll arrange it for you.");
+    return { ...draft, body: parts.join("\n\n"), facts: { ...facts, days_since_order: ageDays, refund_offered: true } };
+  }
+  return { ...draft, complete: false, reply_type: null, facts: { ...facts, exception: true }, refundNote: `Customer asked for a refund if it isn't sent; order is ${String(d.fulfillment_status || "").toLowerCase()}${d.shipped ? "" : " (not dispatched)"}, placed ${dmy(d.placed_at)} (${ageDays} days ago). A person decides refund or dispatch, then delete this note` };
+}
+
+function wismoDraftBase(firstName: string, order: any, d: any) {
+  const hi = `Hi ${firstName || "there"}! 😊`;
+  const sign = "If you have any other questions, just let us know 💛\n\nBest regards,\nThe Lucky Egg Team";
+  const ref = order.name;
+  const facts: Record<string, unknown> = { order_found: true, source: "shopify", order_ref: ref, matched_by: d.matched_by };
+  const hold = (note: string, status: string) => ({ body: `[${note.replace(/[\[\]]/g, "")}]\n\n${hi}\n\nThank you for getting in touch about your order ${ref}.\n\n${sign}`, reply_type: null, facts: { ...facts, shipping_status: status, exception: true }, actions: [] as unknown[], complete: false });
+  if (d.cancelled) return hold(`Shopify: order ${ref} is cancelled (${String(d.financial_status || "").toLowerCase()}). A person needs to explain this, then delete this note`, "cancelled");
+  if (!d.shipped) {
+    const age = d.age_hours ?? 0;
+    const statusTxt = "unfulfilled";
+    if (String(d.fulfillment_status || "").toUpperCase() === "ON_HOLD" || (d.fulfillment_order_status || []).includes("ON_HOLD")) {
+      return hold(`Shopify: order ${ref} is on hold at ${d.location || "the warehouse"} and not dispatched. A person needs to check why, then delete this note`, "on hold");
+    }
+    if (age >= 24 * 7) {
+      return hold(`Shopify: order ${ref} was placed ${dmy(d.placed_at)} and is still unfulfilled at ${d.location || "the warehouse"} after ${Math.floor(age / 24)} days. Treat as a very late order per the KB (a person decides the remedy), then delete this note`, "unfulfilled, overdue");
+    }
+    if (age >= 72) {
+      const wh = d.location ? `our ${/forceget/i.test(d.location) ? "US" : "UK"} warehouse` : "our warehouse";
+      return {
+        body: `${hi}\n\nThank you for getting in touch, and we're sorry you've been left wondering about your order ${ref}.\n\nWe've looked your order up: it hasn't been dispatched yet. It has been with ${wh} since ${dmy(d.placed_at)}, waiting to be picked and packed, so there isn't a tracking number for it yet. We usually pick and ship orders within 72 hours, so yours is running later than it should, and we're sorry about that.\n\nAs soon as it ships, you'll get an email from us with the tracking link. We also sent an order confirmation email when you ordered, so if you haven't seen anything from us it's worth checking your junk or spam folder.\n\n${sign}`,
+        reply_type: "tracking_update",
+        facts: { ...facts, shipping_status: statusTxt, shipped: false, exception: false, overdue_hours: Math.round(age) },
+        actions: [{ description: `Check with ${d.location || "the warehouse"} why website order ${ref} (placed ${dmy(d.placed_at)}) has not been dispatched after ${Math.round(age)} hours, then send the customer the tracking`, owner_team: "warehouse" }],
+        complete: true,
+      };
+    }
+    return {
+      body: `${hi}\n\nThank you for getting in touch about your order ${ref}.\n\nWe've just checked, and your order hasn't been dispatched yet. We usually pick and ship orders within 72 hours, and as soon as it's on its way you'll get an email from us with the tracking link.\n\nWe also sent an order confirmation email when you ordered, so if you haven't seen anything from us it's worth checking your junk or spam folder.\n\n${sign}`,
+      reply_type: "tracking_update",
+      facts: { ...facts, shipping_status: statusTxt, shipped: false, exception: false },
+      actions: [],
+      complete: true,
+    };
+  }
+  const st = String(d.latest?.status || "").toUpperCase();
+  const carrier = d.carrier || "our courier";
+  const trk = d.tracking_number ? `${carrier} tracking number: ${d.tracking_number}` : "";
+  const evCc = String(d.latest?.country || "").toUpperCase().replace("UNITED STATES", "US").replace("UNITED KINGDOM", "GB");
+  const shipCc = String(d.ship_country || "").toUpperCase();
+  const mismatch = evCc && shipCc && evCc.slice(0, 2) !== shipCc && !(shipCc === "GB" && evCc.slice(0, 2) === "UK")
+    ? ` WARNING: the tracking event is in ${d.latest.place} but the order ships to ${d.ship_city || ""} ${shipCc}, so the tracking on this order looks wrong (wrong label or wrong warehouse). Check with the warehouse before replying.`
+    : (d.latest?.place ? ` Delivery scan: ${d.latest.place}.` : "");
+  if (st === "DELIVERED" || d.delivered_at) {
+    if (mismatch.startsWith(" WARNING")) {
+      return hold(`Shopify: order ${ref} shows ${carrier}${d.tracking_number ? " " + d.tracking_number : ""} delivered on ${dmy(d.delivered_at || d.latest?.at)}.${mismatch} Then delete this note`, "exception: tracking address mismatch");
+    }
+    const deliveredOn = dmy(d.delivered_at || d.latest?.at);
+    const trkLines = d.tracking_number
+      ? `\n\n**${carrier} tracking number:** ${d.tracking_number}${d.tracking_url ? `\n**Track it here:** ${d.tracking_url}` : ""}`
+      : "";
+    return {
+      body: `${hi}\n\nThank you for getting in touch about your order ${ref}.\n\nWe've looked it up, and the ${carrier} tracking shows it as delivered${deliveredOn ? ` on ${deliveredOn}` : ""}.${trkLines}\n\nParcels are sometimes left in a safe place or taken in by a neighbour, so could you please have a look around your property (porch, garden, bin store, behind a gate, mailbox) and check with your neighbours and anyone else at the address?\n\nIf you still can't find it, just reply and let us know.\n\n${sign}`,
+      reply_type: "tracking_update",
+      facts: { ...facts, shipping_status: "delivered", shipped: true, exception: false, carrier, tracking_number: d.tracking_number, delivered_at: d.delivered_at || d.latest?.at },
+      actions: [],
+      complete: true,
+    };
+  }
+  if (["FAILURE", "ATTEMPTED_DELIVERY", "DELAYED", "NOT_DELIVERED"].includes(st)) {
+    return hold(`Shopify: order ${ref} tracking shows ${humanStatus(st).toLowerCase()} on ${dmy(d.latest?.at)}${d.latest?.message ? " (" + d.latest.message + ")" : ""}, ${carrier}${d.tracking_number ? " " + d.tracking_number : ""}. A person handles this exception, then delete this note`, "exception: " + st.toLowerCase());
+  }
+  if ((d.days_since_latest ?? 0) >= 7) {
+    return hold(`Shopify: order ${ref} was dispatched ${dmy(d.shipped_at)} with ${carrier}${d.tracking_number ? " " + d.tracking_number : ""} and the latest tracking (${humanStatus(st)}, ${dmy(d.latest?.at)}) has not moved for ${d.days_since_latest} days. Treat as possibly lost per the KB, then delete this note`, "stuck, possibly lost");
+  }
+  if (!d.tracking_number) {
+    return hold(`Shopify: order ${ref} is marked dispatched ${dmy(d.shipped_at)} from ${d.location || "the warehouse"} but has no tracking number. Ask the warehouse for tracking, then delete this note`, "fulfilled, no tracking");
+  }
+  const latestLine = `${humanStatus(st)}${d.latest?.message && d.latest.source === "carrier_event" ? ` (${d.latest.message})` : ""}${d.latest?.place ? `, ${d.latest.place}` : ""}, updated ${dmy(d.latest?.at)}`;
+  const partial = String(d.fulfillment_status || "").toUpperCase() === "PARTIALLY_FULFILLED" ? "\n\nPart of your order is on its way now and the rest will follow separately with its own tracking." : "";
+  return {
+    body: `${hi}\n\nThank you for getting in touch about your order ${ref}.\n\nGood news: it's on its way with ${carrier}. Here's the latest from the tracking:\n\n**Status:** ${latestLine}\n**${carrier} tracking number:** ${d.tracking_number}${d.tracking_url ? `\n**Track it here:** ${d.tracking_url}` : ""}${partial}\n\nThe tracking link will show each update as your parcel moves, right up to delivery.\n\n${sign}`,
+    reply_type: "tracking_update",
+    facts: { ...facts, shipping_status: st === "IN_TRANSIT" ? "in transit" : "shipped " + st.toLowerCase().replace(/_/g, " "), shipped: true, exception: false, carrier, tracking_number: d.tracking_number, latest_at: d.latest?.at },
+    actions: [],
+    complete: true,
+  };
+}
+
+async function wismoDrafts(body: Record<string, unknown>) {
+  const dryRun = !!body.dry_run;
+  const only = body.conversation_id ? String(body.conversation_id) : null;
+  const { data: rows, error } = await admin.rpc("cx_wismo_candidates", { p_limit: Number(body.limit || 20), p_conversation: only });
+  if (error) return { ok: false, error: error.message };
+  const out: Record<string, unknown>[] = [];
+  for (const row of rows || []) {
+    const cid = row.conversation_id as string;
+    try {
+      const got: any = await lookupOrder(cid);
+      if (!got.ok) { out.push({ conversation_id: cid, result: "lookup_failed", error: got.error }); continue; }
+      if (!got.order) { out.push({ conversation_id: cid, result: "no_order_found" }); continue; }
+      const d = { ...got.delivery, matched_by: got.matched_by };
+      const first = String(got.order.shippingAddress?.firstName || row.customer_name || "").trim().split(/\s+/)[0] || "";
+      const firstName = first ? first.charAt(0).toUpperCase() + first.slice(1).toLowerCase() : "";
+      let draft: any = wismoDraft(firstName, got.order, d, { asksRefund: !!row.asks_refund });
+      // A name-only match (no order number, email not matching) is a guess: show the facts, let a person confirm.
+      if (got.matched_by === "customer_name_only" && draft.complete) {
+        draft = { ...draft, complete: false, reply_type: null, refundNote: `Matched ${got.order.name} by the customer's name only (checkout email ${got.order.email || "none"}). Confirm it is her order, then delete this note` };
+      }
+      // Only a fresh, plain where's-my-order email (one customer message, nothing sent yet, no attachments)
+      // gets a fully rewritten reply. Anything else, and every case a person must decide, keeps the
+      // existing draft with the Shopify facts added on top, so no context in it is lost.
+      const simple = Number(row.inbound_count || 0) <= 1 && Number(row.outbound_count || 0) === 0 && !row.has_attachments;
+      if (!draft.complete || !simple) {
+        const prev = String(row.draft_body || "").replace(/^\[Shopify lookup[^\]]*\]\s*/, "");
+        const factLine = draft.complete || draft.refundNote
+          ? `Shopify lookup ${dmy(new Date().toISOString())}: ${got.order.name} ${String(d.fulfillment_status || "").toLowerCase()}${d.location ? " at " + d.location : ""}, placed ${dmy(d.placed_at)}${d.carrier ? ", " + d.carrier : ""}${d.tracking_number ? " " + d.tracking_number : ""}${d.tracking_url ? " " + d.tracking_url : ""}${d.latest ? ", latest " + humanStatus(d.latest.status) + " " + dmy(d.latest.at) : ""}. Suggested status wording: ${draft.body.split("\n\n").slice(1, -2).join(" ")}`
+          : (draft.body.match(/^\[([^\]]*)\]/)?.[1] || "");
+        const extra = draft.refundNote ? ` ${draft.refundNote}.` : "";
+        const inner = (factLine + extra).replace(/^Shopify(:| lookup)\s*/, "").replace(/[\[\]]/g, "");
+        const base = prev || draft.body.replace(/^\[[^\]]*\]\s*/, "");
+        draft = { ...draft, complete: false, body: `[Shopify lookup: ${inner}]\n\n${base}` };
+      }
+      const ctx = `Shopify lookup ${new Date().toISOString()}: ${got.order.name} ${d.fulfillment_status}${d.carrier ? ", " + d.carrier : ""}${d.tracking_number ? " " + d.tracking_number : ""}${d.latest ? ", latest " + d.latest.status + " " + (d.latest.at || "") : ""}${d.location ? ", " + d.location : ""}`;
+      if (dryRun) { out.push({ conversation_id: cid, result: "dry_run", complete: draft.complete, body: draft.body, facts: draft.facts, actions: draft.actions, delivery: d }); continue; }
+      if (["order_number", "order_number_in_message", "email", "customer_name_and_email_name"].includes(got.matched_by)) {
+        if (!row.order_number) await admin.from("conversations").update({ order_number: String(got.order.name).replace(/^#/, "") }).eq("id", cid).is("order_number", null);
+      }
+      const { data: draftId, error: saveErr } = await admin.rpc("cx_save_draft", {
+        p_conversation_id: cid,
+        p_body: draft.body,
+        p_blocking_notes: [],
+        p_follow_up_actions: draft.actions,
+        p_context: ctx,
+        p_language: "en",
+        p_body_en: null,
+        p_author: WISMO_AUTHOR,
+        p_reply_type: draft.reply_type,
+        p_reply_facts: draft.facts,
+      });
+      if (saveErr) { out.push({ conversation_id: cid, result: "save_failed", error: saveErr.message }); continue; }
+      let queued: unknown = null;
+      if (draft.complete) {
+        const { data: q } = await admin.rpc("cx_queue_ready_draft", { p_conversation: cid });
+        queued = q;
+      }
+      out.push({ conversation_id: cid, result: draft.complete ? "redrafted" : "gap_note_with_facts", draft_id: draftId, queue: queued, order: got.order.name, status: d.fulfillment_status, latest: d.latest });
+    } catch (e) {
+      out.push({ conversation_id: cid, result: "error", error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return { ok: true, dry_run: dryRun, checked: (rows || []).length, results: out };
 }
 
 function routingWarning(country: string, location: string) {
@@ -230,15 +662,23 @@ async function previewOrCreateReplacement(body: Record<string, unknown>, staff: 
   const payload = { shop: SHOP, tags, note, address, items, reason, retail_value: retail, source_origin: conv.origin, source_order: conv.order_number };
 
   if (!create) {
-    return json({ ok: true, dry_run: true, would_create: payload, shopify_connected: !!(await shopifyToken()) });
+    const auth = await shopifyTokens.get();
+    return json({
+      ok: true,
+      dry_run: true,
+      would_create: payload,
+      shopify_connected: !!auth.token,
+      ...(auth.token || !auth.error ? {} : { error: auth.error }),
+    });
   }
 
-  const token = await shopifyToken();
-  if (!token) {
+  const auth = await shopifyTokens.get();
+  if (!auth.token) {
+    const notConfigured = "Shopify Admin API is not connected to Eggsy CX yet, so a live order was not created. You can create the £0 order in Shopify Admin with these tags and this note, then record the order number here.";
     return json({
       ok: false,
-      error: "not_configured",
-      message: "Shopify Admin API is not connected to Eggsy CX yet, so a live order was not created. You can create the £0 order in Shopify Admin with these tags and this note, then record the order number here.",
+      error: auth.error || "not_configured",
+      message: auth.error || notConfigured,
       would_create: payload,
     }, 409);
   }
@@ -301,9 +741,10 @@ async function createRefund(body: Record<string, unknown>, staff: Staff) {
   const notify = body.notify !== false;
   const orderId = String(body.shopify_order_id || "");
   if (!orderId) return json({ ok: false, error: "No Shopify order is linked. Use the manual refund path for marketplace orders." }, 400);
-  const token = await shopifyToken();
-  if (!token) {
-    return json({ ok: false, error: "not_configured", message: "Shopify Admin API is not connected to Eggsy CX yet, so a live refund was not created." }, 409);
+  const auth = await shopifyTokens.get();
+  if (!auth.token) {
+    const notConfigured = "Shopify Admin API is not connected to Eggsy CX yet, so a live refund was not created.";
+    return json({ ok: false, error: auth.error || "not_configured", message: auth.error || notConfigured }, 409);
   }
   const got = await shopify(ORDER_GET, { id: orderId });
   if (!got.ok || !got.data.order) return json({ ok: false, error: got.error || "Shopify order not found" }, 404);
@@ -378,8 +819,8 @@ async function refreshTracking(conversationId?: string) {
   if (conversationId) q.eq("conversation_id", conversationId);
   const { data: rows, error } = await q.limit(50);
   if (error) return { ok: false, error: error.message, updated: 0 };
-  const token = await shopifyToken();
-  if (!token) return { ok: true, updated: 0, skipped: "not_configured" };
+  const auth = await shopifyTokens.get();
+  if (!auth.token) return { ok: true, updated: 0, skipped: auth.error || "not_configured" };
   let updated = 0;
   for (const row of rows || []) {
     const got = await shopify(ORDER_GET, { id: row.shopify_order_id });
@@ -426,10 +867,13 @@ Deno.serve(async (req: Request) => {
   const staff = await authorize(req);
   if (staff instanceof Response) return staff;
   const action = String(body.action || body.mode || "");
-  if (staff.hook && action !== "refresh_tracking") return json({ ok: false, error: "unauthorized" }, 401);
+  if (staff.hook && action !== "refresh_tracking" && action !== "wismo_drafts") return json({ ok: false, error: "unauthorized" }, 401);
   try {
     if (action === "status" || action === "connected") {
-      return json({ ok: true, shopify_connected: !!(await shopifyToken()), shop: SHOP });
+      const auth = await shopifyTokens.get();
+      const payload: Record<string, unknown> = { ok: true, shopify_connected: !!auth.token, shop: SHOP };
+      if (!auth.token && auth.error) payload.error = auth.error;
+      return json(payload);
     }
     if (action === "search_products") return json(await searchProducts(String(body.q || "")));
     if (action === "lookup_order") return json(await lookupOrder(String(body.conversation_id || ""), body.name ? String(body.name) : undefined));
@@ -439,6 +883,7 @@ Deno.serve(async (req: Request) => {
       const out = await refreshTracking(body.conversation_id ? String(body.conversation_id) : undefined);
       return json(out);
     }
+    if (action === "wismo_drafts") return json(await wismoDrafts(body));
     return json({ ok: false, error: "unknown action" }, 400);
   } catch (e) {
     return json({ ok: false, error: e instanceof Error ? e.message : "unexpected error" }, 500);
