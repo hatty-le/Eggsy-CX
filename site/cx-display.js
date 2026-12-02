@@ -348,6 +348,28 @@
     return Object.keys(SIGNOFF).map(function (k) { return SIGNOFF[k]; });
   }
 
+  // Place text in a reply. A collapsed caret (including the usual one at the
+  // end, after the sign-off) always goes in as its own paragraph above a
+  // known sign-off. insertAtCursor is only used when the agent has selected a
+  // range in the body, and even then a selection that starts in or after the
+  // sign-off falls back to appendReply.
+  function placeReplyText(value, text, signoffs, start, end) {
+    var src = String(value || '');
+    var list = Array.isArray(signoffs) ? signoffs : [signoffs];
+    var signAt = -1;
+    list.forEach(function (so) {
+      var s = String(so || '').trim();
+      if (!s) return;
+      var i = src.lastIndexOf(s);
+      if (i > signAt) signAt = i;
+    });
+    var hasRange = typeof start === 'number' && typeof end === 'number' && end > start;
+    if (hasRange && (signAt < 0 || start < signAt)) {
+      return insertAtCursor(src, start, end, text);
+    }
+    return appendReply(src, text, signoffs);
+  }
+
   // English is the reply a person edits. The customer-language text is a translation of that
   // English, and it is the only text that may be queued. These helpers are pure so the inbox
   // pages and the tests share one rule.
@@ -715,6 +737,7 @@
     discountErrorMessage: discountErrorMessage,
     insertAtCursor: insertAtCursor,
     appendReply: appendReply,
+    placeReplyText: placeReplyText,
     replySignoffs: replySignoffs,
     normalizeDraft: normalizeDraft,
     stripKnownSignoff: stripKnownSignoff,

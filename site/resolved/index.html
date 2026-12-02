@@ -1390,8 +1390,7 @@ function insertIntoComposer(text){
 function placeInReply(text){
   const ta=document.getElementById('replybox');if(!ta||!text||!window.EggsyDisplay)return false;
   const start=ta.selectionStart,end=ta.selectionEnd;
-  const hasCursor=typeof start==='number'&&(start>0||(typeof end==='number'&&end>start));
-  const placed=hasCursor?EggsyDisplay.insertAtCursor(ta.value,start,end,text):EggsyDisplay.appendReply(ta.value,text,EggsyDisplay.replySignoffs());
+  const placed=EggsyDisplay.placeReplyText(ta.value,text,EggsyDisplay.replySignoffs(),start,end);
   ta.value=placed.value;ta.focus();ta.setSelectionRange(placed.cursor,placed.cursor);ta.dispatchEvent(new Event('input'));
   ta.scrollIntoView({block:'center'});return true}
 function writingInEnglish(){const ta=document.getElementById('replybox');return !!(ta&&ta.dataset.englishSource==='1')}
