@@ -85,7 +85,7 @@ Never commit values. Never paste them into chat, Slack or email.
 
 ## Invoices
 
-Invoice PDFs live in the private Storage bucket `cx-attachments` (10 MB; PDF, PNG or JPEG) and on `public.cx_ticket_attachments`. Staff create one from the Invoice button, which calls `cx-invoice`. An email reply attaches a pending invoice or credit note on its own. The number prefix is the `cx_settings` key `invoice_number_prefix` (default `LE-CX-`). Apply `supabase/migrations/20261201120000_cx_ticket_attachments.sql` before deploying `cx-invoice`, `send-email-reply` and `cx-actions`.
+Invoice PDFs and inbound marketplace photos live in the private Storage bucket `cx-attachments` (10 MB; PDF, PNG or JPEG) and on `public.cx_ticket_attachments`. A nullable `message_id` points a file at the message it belongs to; the inbox shows those files with a signed URL (thumbnails for images). Files with no `message_id` and `kind = other` appear at ticket level. Email attachments in hey@ are still fetched live by `gmail-attachment`. Staff create one from the Invoice button, which calls `cx-invoice`. An email reply attaches a pending invoice or credit note on its own. The number prefix is the `cx_settings` key `invoice_number_prefix` (default `LE-CX-`). Apply `supabase/migrations/20261201120000_cx_ticket_attachments.sql` before deploying `cx-invoice`, `send-email-reply` and `cx-actions`.
 
 ## Orders from Seller Center
 

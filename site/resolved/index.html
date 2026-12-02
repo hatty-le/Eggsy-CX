@@ -673,7 +673,7 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
   sb.from('reply_queue').select('id,body,body_en,language,status,queued_by,queued_at,sent_at,send_error,message_id,cancelled_at,send_route,email_note,bounced_at,to_address').eq('conversation_id',id).order('queued_at',{ascending:true}),
   sb.from('suggested_drafts').select('id,body,body_en,language,drafted_at,context,reply_type').eq('conversation_id',id).eq('superseded',false).order('drafted_at',{ascending:false}).limit(1),
   sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false}),
-  sb.from('cx_ticket_attachments').select('id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at').eq('conversation_id',id).eq('superseded',false).order('created_at',{ascending:false})]);
+  sb.from('cx_ticket_attachments').select((window.EggsyDisplay&&EggsyDisplay.attachmentColumns)||'id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,size_bytes,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at,message_id').eq('conversation_id',id).eq('superseded',false).order('created_at',{ascending:false})]);
  if(sel!==id)return;
  actList=(ar&&!ar.error&&ar.data)||[];
  actThreadMsgs=(mr&&!mr.error&&mr.data)||[];
@@ -682,7 +682,8 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
  renderActPanel(actHost,c,actList);
  callCx({action:'refresh_tracking',conversation_id:id}).then(async r=>{if(!r||!r.updated||sel!==id)return;const {data}=await sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false});actList=data||[];renderActPanel(actHost,c,actList)}).catch(()=>{});
  box.innerHTML='';if(mr.error){box.append(el('div','empty','Could not load: '+mr.error.message));return}
- const ticketAtts=(ir&&!ir.error&&ir.data)||[];
+ let ticketAtts=(ir&&!ir.error&&ir.data)||[];if(ir&&ir.error&&window.EggsyDisplay&&EggsyDisplay.loadTicketAttachments)ticketAtts=await EggsyDisplay.loadTicketAttachments(sb,id);
+ if(window.EggsyDisplay)EggsyDisplay.mountTicketAttachments(box,ticketAtts,sb);
  const msgs=mr.data||[],qs=qr.error?[]:(qr.data||[]);const byMsg={};qs.forEach(q=>{if(q.message_id)byMsg[q.message_id]=q});
  const items=msgs.map(m=>({t:m.sent_at,m}));
  qs.forEach(q=>{if(!(q.message_id&&msgs.some(m=>m.id===q.message_id)))items.push({t:q.sent_at||q.queued_at,q})});
@@ -711,7 +712,7 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
     redraws.push(()=>{delete flips[m.id];draw()});draw()}
    else txt.textContent=cleanBody(m.body);
    if(lq)sentExtras(b,lq,c,ticketAtts);
-   if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);
+   if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);if(window.EggsyDisplay)EggsyDisplay.mountMessageAttachments(b,m,ticketAtts,sb);
    box.append(b);return}
   box.append(queueBubble(it.q,c,ticketAtts));});
  if(!items.length)box.append(el('div','empty','No messages stored.'));
@@ -2288,7 +2289,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
   sb.from('reply_queue').select('id,body,body_en,language,status,queued_by,queued_at,sent_at,send_error,message_id,cancelled_at,send_route,email_note,bounced_at,to_address').eq('conversation_id',id).order('queued_at',{ascending:true}),
   sb.from('suggested_drafts').select('id,body,body_en,language,drafted_at,context,author,reply_type,translated_from').eq('conversation_id',id).eq('superseded',false).order('drafted_at',{ascending:false}).limit(1),
   sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false}),
-  sb.from('cx_ticket_attachments').select('id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at').eq('conversation_id',id).eq('superseded',false).order('created_at',{ascending:false})]);
+  sb.from('cx_ticket_attachments').select((window.EggsyDisplay&&EggsyDisplay.attachmentColumns)||'id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,size_bytes,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at,message_id').eq('conversation_id',id).eq('superseded',false).order('created_at',{ascending:false})]);
  if(sel!==id)return;
  actList=(ar&&!ar.error&&ar.data)||[];
  actThreadMsgs=(mr&&!mr.error&&mr.data)||[];
@@ -2301,7 +2302,8 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  renderActPanel(actHost,c,actList);
  callCx({action:'refresh_tracking',conversation_id:id}).then(async r=>{if(!r||!r.updated||sel!==id)return;const {data}=await sb.from('cx_actions').select('*').eq('conversation_id',id).order('created_at',{ascending:false});actList=data||[];renderActPanel(actHost,c,actList)}).catch(()=>{});
  msgHost.innerHTML='';if(mr.error){msgHost.append(el('div','empty','Could not load: '+mr.error.message));return}
- const ticketAtts=(ir&&!ir.error&&ir.data)||[];
+ let ticketAtts=(ir&&!ir.error&&ir.data)||[];if(ir&&ir.error&&window.EggsyDisplay&&EggsyDisplay.loadTicketAttachments)ticketAtts=await EggsyDisplay.loadTicketAttachments(sb,id);
+ if(window.EggsyDisplay)EggsyDisplay.mountTicketAttachments(msgHost,ticketAtts,sb);
  const msgs=mr.data||[],qs=qr.error?[]:(qr.data||[]);const byMsg={};qs.forEach(q=>{if(q.message_id)byMsg[q.message_id]=q});
  const items=msgs.map(m=>({t:m.sent_at,m}));
  qs.forEach(q=>{if(!(q.message_id&&msgs.some(m=>m.id===q.message_id)))items.push({t:q.sent_at||q.queued_at,q})});
@@ -2324,14 +2326,14 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
    if(m.conversation_id&&m.conversation_id!==id)by.append(el('span','ltag','Other thread'));
    const txt=el('div');txt.dataset.body='1';txt.textContent=cleanBody(m.body);b.append(by,txt);fullToggle(b,m);addEnglish(b,m);
    const lq=byMsg[m.id];if(lq){if(lq.status==='failed')by.append(el('span','badge b-failed','Not delivered'));else by.append(el('span','badge b-sent',lq.send_route==='email'?'Sent by email ✓':'Sent from Eggsy CX'))}
-   if(lq)sentExtras(b,lq,c,ticketAtts);if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);
+   if(lq)sentExtras(b,lq,c,ticketAtts);if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);if(window.EggsyDisplay)EggsyDisplay.mountMessageAttachments(b,m,ticketAtts,sb);
    msgHost.append(b);return}
   const card=el('div','mailcard'+(m.direction==='inbound'?'':' out'));
   const mh=el('div','mh');const who=m.direction==='inbound'?(m.author||c.customer_name||'Customer'):(m.author||'Lucky Egg');
   mh.append(el('b',null,who),el('span',null,when+' UK'));card.append(mh);
   const mb=el('div','mb');mb.textContent=cleanBody(m.body)||'';card.append(mb);fullToggle(card,m);addEnglish(card,m);
   const lq=byMsg[m.id];if(lq)sentExtras(card,lq,c,ticketAtts);
-  if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(card,m.external_id);
+  if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(card,m.external_id);if(window.EggsyDisplay)EggsyDisplay.mountMessageAttachments(card,m,ticketAtts,sb);
   msgHost.append(card)});
  if(!items.length)msgHost.append(el('div','empty','No messages stored.'));
  let draftRes=dr;
