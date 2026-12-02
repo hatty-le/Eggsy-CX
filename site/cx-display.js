@@ -700,6 +700,108 @@
     return null;
   }
 
+
+  var ATT_COLS = 'id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,size_bytes,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at,message_id';
+  var ATT_COLS_LEGACY = 'id,kind,filename,invoice_number,storage_path,platform,upload_target,totals,mime_type,attached_to_reply,attached_reply_id,platform_uploaded_at,created_at';
+
+  function attEl(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  }
+
+  function isImageAttachment(a) {
+    var mime = (a && a.mime_type) || '';
+    var name = (a && a.filename) || '';
+    return /^image\/(png|jpe?g|gif|webp)$/i.test(mime) || /\.(png|jpe?g|gif|webp)$/i.test(name);
+  }
+
+  function attachmentsForMessage(atts, messageId) {
+    if (!messageId) return [];
+    return (atts || []).filter(function (a) {
+      if (a.message_id !== messageId) return false;
+      // Invoices already clipped onto the queued/sent reply stay there.
+      if ((a.kind === 'invoice' || a.kind === 'credit_note') && a.attached_reply_id) return false;
+      return true;
+    });
+  }
+
+  function ticketLevelAttachments(atts) {
+    return (atts || []).filter(function (a) {
+      return !a.message_id && a.kind === 'other';
+    });
+  }
+
+  async function signedAttachmentUrl(sb, path, expires) {
+    var res = await sb.storage.from('cx-attachments').createSignedUrl(path, expires || 600);
+    if (res.error || !res.data || !res.data.signedUrl) {
+      throw new Error((res.error && res.error.message) || 'Could not open the file');
+    }
+    return res.data.signedUrl;
+  }
+
+  function renderStoredAttachments(host, atts, sb) {
+    if (!host || !atts || !atts.length || typeof document === 'undefined') return;
+    var wrap = attEl('div', 'atts');
+    host.append(wrap);
+    atts.forEach(function (a) {
+      var box = attEl('div', 'att');
+      wrap.append(box);
+      if (isImageAttachment(a)) {
+        var ph = attEl('div', 'attph', 'Loading ' + (a.filename || 'image') + '…');
+        box.append(ph);
+        signedAttachmentUrl(sb, a.storage_path, 600).then(function (url) {
+          var im = attEl('img');
+          im.src = url;
+          im.alt = a.filename || 'Attachment';
+          im.title = (a.filename || 'Image') + ' (click to open full size)';
+          im.onclick = function () {
+            signedAttachmentUrl(sb, a.storage_path, 3600).then(function (full) {
+              window.open(full, '_blank', 'noopener');
+            }).catch(function () { window.open(url, '_blank', 'noopener'); });
+          };
+          ph.replaceWith(im);
+        }).catch(function (e) {
+          ph.textContent = '📎 ' + (a.filename || 'image') + ' (could not load: ' + e.message + ')';
+        });
+      } else {
+        var label = '📎 ' + (a.filename || 'Attachment');
+        if (a.size_bytes) label += ' · ' + Math.max(1, Math.round(a.size_bytes / 1024)) + ' KB';
+        var l = attEl('button', 'attlink', label);
+        l.type = 'button';
+        l.onclick = async function () {
+          l.disabled = true;
+          try { window.open(await signedAttachmentUrl(sb, a.storage_path, 3600), '_blank', 'noopener'); }
+          catch (e) { alert('Could not open: ' + e.message); }
+          l.disabled = false;
+        };
+        box.append(l);
+      }
+    });
+  }
+
+  async function loadTicketAttachments(sb, conversationId) {
+    var q = sb.from('cx_ticket_attachments').select(ATT_COLS).eq('conversation_id', conversationId).eq('superseded', false).order('created_at', {ascending: false});
+    var ir = await q;
+    if (ir && ir.error && /message_id|size_bytes/.test(ir.error.message || '')) {
+      ir = await sb.from('cx_ticket_attachments').select(ATT_COLS_LEGACY).eq('conversation_id', conversationId).eq('superseded', false).order('created_at', {ascending: false});
+    }
+    return (ir && !ir.error && ir.data) || [];
+  }
+
+  function mountMessageAttachments(host, message, atts, sb) {
+    renderStoredAttachments(host, attachmentsForMessage(atts, message && message.id), sb);
+  }
+
+  function mountTicketAttachments(host, atts, sb) {
+    var list = ticketLevelAttachments(atts);
+    if (!list.length || !host) return;
+    var head = attEl('div', 'attph', list.length === 1 ? 'File on this ticket' : 'Files on this ticket');
+    host.append(head);
+    renderStoredAttachments(host, list, sb);
+  }
+
   root.EggsyDisplay = {
     splitDraft: splitDraft,
     tiktokCustomerAt: tiktokCustomerAt,
@@ -732,7 +834,14 @@
     fillInvoiceNumber: fillInvoiceNumber,
     isInvoiceRequest: isInvoiceRequest,
     invoiceClaim: invoiceClaim,
-    invoiceBanner: invoiceBanner
+    invoiceBanner: invoiceBanner,
+    attachmentColumns: ATT_COLS,
+    isImageAttachment: isImageAttachment,
+    attachmentsForMessage: attachmentsForMessage,
+    ticketLevelAttachments: ticketLevelAttachments,
+    loadTicketAttachments: loadTicketAttachments,
+    mountMessageAttachments: mountMessageAttachments,
+    mountTicketAttachments: mountTicketAttachments
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.EggsyDisplay;
