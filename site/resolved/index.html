@@ -254,6 +254,10 @@ details.psumfold div{white-space:pre-wrap;margin-top:6px}
 .actbox .warn{font-size:13px;background:#fff3d1;border-radius:10px;padding:8px 12px;margin:0 0 8px}
 .actrow{font-size:13.5px;padding:8px 0;border-top:1px solid var(--line);line-height:1.4}
 .actbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.tiktokshop{margin-top:12px;padding:10px 12px;border:1px solid #ddd6fe;background:#f5f3ff;border-radius:14px}
+.tiktokshop h4{margin:0 0 8px;font-size:13px;color:#5b21b6}
+.btn.purple{background:#6d28d9;color:#fff}
+.btn.purple.ghost{background:transparent;color:#5b21b6;border:1px solid #c4b5fd}
 .actbtns .btn:disabled{opacity:.45;cursor:not-allowed}
 .actbtns .tip{display:inline-flex;cursor:not-allowed}
 .actov{position:fixed;inset:0;background:rgba(29,27,38,.35);z-index:80;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto}
@@ -862,7 +866,10 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
  const banner=renderInvoiceBanner(c,sug,atts,threadMsgs);if(banner)w.append(banner);
  if(sug&&sug.context&&!sug.holding){const ctx=el('div','draftcontext');ctx.append(el('b',null,'Internal note'),document.createTextNode(sug.context));w.append(ctx)}
  if(c._holdingOffer&&!(sug&&sug.holding)){const hn=el('div','holdnote');hn.append(document.createTextNode('A holding reply is ready. Your unsent draft was kept. '));const ub=el('button','btn ghost','Use holding reply');ub.type='button';ub.onclick=async()=>{ub.disabled=true;const st=lsGet(c.id);delete st.text;delete st.foreign;delete st.foreignFor;lsSet(c.id,st);const {error}=await sb.rpc('cx_place_holding_reply',{p_conversation:c.id,p_replace:true});if(error){alert('Could not use the holding reply: '+error.message);ub.disabled=false;return}openConv(c.id,false)};hn.append(ub);w.append(hn)}
- w.append(tplHost,newer,lbl,enLab,ta,trBox,req);setLabel();
+ const vStat=el('div');vStat.id='voucher-status';
+ if(/^tiktok/i.test(String(c.origin||''))){w.append(tplHost,newer,lbl,enLab,vStat,ta,trBox,req);loadVoucherStatus(c,vStat);}
+ else w.append(tplHost,newer,lbl,enLab,ta,trBox,req);
+ setLabel();
  const bar=el('div','bar');const go=el('button','btn','Send');go.disabled=blocked;go.type='button';
  const clr=el('button','btn ghost','Discard');clr.type='button';
  clr.onclick=()=>{if(ta.value.trim()&&ta.value!==SIGNOFF&&!confirm(cur?'Discard this reply? You can write your own instead.':'Clear what you have written?'))return;
@@ -1158,7 +1165,8 @@ function adoptShopifyItems(selected, lines, mode, host, onChange, saved){
   drawItemRows(selected, host, onChange);
   return true;
 }
-function isPlaceholderAction(a){const d=a&&a.details||{};return !!(a&&a.type==='replacement'&&a.status==='pending'&&!isMcf(d)&&d.kind!=='part'&&d.fulfilment!=='shopify_3pl'&&d.fulfilment!=='amazon_mcf')}
+function isTikTokShop(c){return !!(c&&(c.origin==='tiktok_uk'||c.origin==='tiktok_us'))}
+function isPlaceholderAction(a){const d=a&&a.details||{};if(d.fulfilment==='finishing_line_uk'||d.fulfilment==='forceget_us')return false;return !!(a&&a.type==='replacement'&&a.status==='pending'&&!isMcf(d)&&d.kind!=='part'&&d.fulfilment!=='shopify_3pl'&&d.fulfilment!=='amazon_mcf')}
 function replacementToUpdate(kind){
   const list=actList||[];
   const live=a=>a.type==='replacement'&&['cancelled','failed','done'].indexOf(a.status)<0;
@@ -1279,6 +1287,16 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
   (list||[]).forEach(a=>{
     const row=el('div','actrow');
     const d=a.details||{};
+    if(a.type==='follow_up'&&d.kind==='goodwill_voucher'){
+      const open=a.status==='pending'||a.status==='created';
+      row.append(el('div',null,(open?'To do':'Done')+' · Goodwill voucher (20%)'));
+      const bits=[];
+      if(d.customer_confirmed_at) bits.push('Customer confirmed'+(d.confirmed_by?' by '+d.confirmed_by:''));
+      if(d.api_status) bits.push('API '+d.api_status);
+      if(bits.length) row.append(el('div','hint',bits.join(' · ')));
+      box.append(row);
+      return;
+    }
     if(a.type==='follow_up'){
       const teamLab=({marketing:'Marketing',warehouse:'Warehouse',product:'Product',cx:'CX',directors:'Directors',ops:'Ops',sales:'Sales',finance:'Finance'})[d.owner_team]||(d.owner_team||'CX');
       const open=a.status==='pending'||a.status==='created';
@@ -1302,6 +1320,9 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
       const fl={never_arrived:'Never arrived',missing:'Missing',damaged:'Damaged',wrong_item:'Wrong item'};
       line='Flagged replacement · '+(fl[d.flag_reason]||d.flag_reason);
       if(d.original_order_id) line+=' · Order '+d.original_order_id;
+    }else if(a.type==='replacement'&&(d.fulfilment==='finishing_line_uk'||d.fulfilment==='forceget_us')){
+      line=actStatusLabel(a)+' · '+(d.fulfilment==='forceget_us'?'Forceget US':'The Finishing Line UK');
+      if(d.original_order_id) line+=' · Order ID '+d.original_order_id;
     }else if(a.type==='replacement'&&isMcf(d)){
       line=actStatusLabel(a)+' · Whole game · Amazon MCF · '+(d.marketplace||'');
       if(d.original_order_id) line+=' · Order ID '+d.original_order_id;
@@ -1318,6 +1339,11 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
     if(a.type==='replacement'&&(d.items||[]).length) line+=' · '+(d.items.map(i=>(i.title||i.sku||i.seller_sku||i.asin||i.fnsku||'item')+' × '+(i.quantity||1)).join(', '));
     if(a.tracking_number) line+=' · tracking '+((a.tracking_company?a.tracking_company+' ':'')+a.tracking_number);
     if(d.assigned_location) line+=' · '+d.assigned_location;
+    if(isTikTokShop(c)){
+      if(d.customer_confirmed_at) line+=' · Customer confirmed';
+      if(d.return_id) line+=' · return '+d.return_id;
+      if(d.api_status) line+=' · API '+d.api_status;
+    }
     row.append(el('div',null,line));
     if(d.routing_warning) row.append(el('div','warn',d.routing_warning));
     if(d.reason) row.append(el('div','hint','Reason: '+d.reason));
@@ -1366,17 +1392,30 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
   r6.title='Create a PDF invoice for this ticket, or upload one made elsewhere.';
   r6.onclick=()=>openInvoiceModal(c);
   const amazon=String(c.origin||'').startsWith('amazon');
+  const tiktok=/^tiktok/i.test(String(c.origin||''));
   let discountNode=r5;
   if(amazon){
     r5.disabled=true;r5.title='Amazon replies may not contain discount codes.';r5.style.pointerEvents='none';
     const tip=el('span','tip');tip.title=r5.title;tip.append(r5);discountNode=tip;
-  }else{
+  }else if(tiktok&&!isTikTokShop(c)){
+    r5.textContent='Discount voucher (20%)';
+    r5.title='Request a one-time 20% TikTok Shop voucher and add a note to the reply. The voucher card is sent in the chat with the reply. Nothing is posted until you press Send.';
+    r5.onclick=()=>requestTiktokVoucher(c);
+  }else if(!tiktok){
     r5.title='Issue a one-use 20% code and add it to the reply. Nothing is sent until you press Send.';
     r5.onclick=()=>issueDiscountCode(c);
   }
   const more=el('button','btn moreact','More actions');more.type='button';more.id='act-more-btn';more.title='Show all action buttons';
   more.onclick=()=>{actShowReplacement=true;syncReplacementButton()};
-  btns.append(r1,r2,r3,r6,discountNode,r4,more);box.append(btns);
+  if(isTikTokShop(c)){
+    discountNode=null;
+    r1.onclick=()=>openTikTokReplacement(c,host);
+    r2.onclick=()=>openTikTokRefund(c,host);
+    r3.onclick=()=>openTikTokReturn(c,host);
+  }
+  const rowBtns=[r1,r2,r3,r6];if(discountNode)rowBtns.push(discountNode);rowBtns.push(r4,more);
+  btns.append.apply(btns,rowBtns);box.append(btns);
+  if(isTikTokShop(c)) box.append(tiktokShopGroup(c,host));
   host.append(box);
   syncReplacementButton();
 }
@@ -1413,7 +1452,7 @@ function showDiscountNote(body){
   const d=el('div','noteitem');d.append(el('b',null,'Eggsy CX · just now'),document.createTextNode('\n'+body));notes.append(d);
 }
 async function issueDiscountCode(c){
-  if(String(c.origin||'').startsWith('amazon'))return;
+  if(String(c.origin||'').startsWith('amazon')||/^tiktok/i.test(String(c.origin||'')))return;
   const prior=await sb.from('cx_discount_codes').select('code').eq('issued_conversation_id',c.id);
   const already=!prior.error&&prior.data&&prior.data.length?prior.data.map(r=>r.code).filter(Boolean):[];
   const ask='Issue a one-use 20% code for this customer?'+(already.length?'\n\nAlready issued on this ticket: '+already.join(', ')+'.':'');
@@ -1442,6 +1481,80 @@ async function issueDiscountCode(c){
     const issuedHost=document.getElementById('discount-issued');if(issuedHost)await loadIssuedDiscounts(c,issuedHost);
   }finally{
     if(btn&&btn.isConnected){btn.disabled=false;btn.textContent='Discount code (20%)'}
+  }
+}
+function conversationRoot(id){
+  let cur=id, guard=0; const seen={};
+  while(cur&&guard<8&&!seen[cur]){
+    seen[cur]=1; guard++;
+    const row=(convs||[]).find(x=>x.id===cur);
+    if(!row||!row.merged_into||row.merged_into===cur) return cur;
+    cur=row.merged_into;
+  }
+  return cur||id;
+}
+let voucherLoadSeq=0;
+function voucherStatusText(row){
+  const who=row.requested_by?' by '+row.requested_by:'';
+  const when=row.requested_at?' · '+fmt(row.requested_at):'';
+  if(row.status==='sent') return 'TikTok goodwill voucher: sent'+who+(row.sent_at?' · '+fmt(row.sent_at):'')+'.';
+  if(row.status==='failed') return 'TikTok goodwill voucher: failed'+who+(row.error?': '+row.error:'')+'.';
+  if(row.status==='cancelled') return 'TikTok goodwill voucher: cancelled'+who+when+'.';
+  return 'TikTok goodwill voucher: pending'+who+when+(row.reply_queue_id?' · goes with the queued reply.':' · it goes out with the next reply.');
+}
+async function loadVoucherStatus(c,host){
+  if(!host) host=document.getElementById('voucher-status');
+  if(!host) return;
+  const seq=++voucherLoadSeq;
+  const cid=conversationRoot(c.id);
+  const {data,error}=await sb.from('cx_voucher_requests').select('id,status,requested_by,requested_at,sent_at,error,reply_queue_id,voucher_name').eq('conversation_id',cid).in('status',['pending','sent','failed']).order('requested_at',{ascending:false}).limit(8);
+  if(seq!==voucherLoadSeq||!host.isConnected||sel!==c.id) return;
+  host.innerHTML='';
+  if(error){host.append(el('div','warn','Could not check the TikTok voucher: '+error.message));return}
+  (data||[]).forEach(row=>{
+    host.append(el('div',row.status==='failed'?'warn':'hint',voucherStatusText(row)));
+  });
+}
+async function requestTiktokVoucher(c){
+  if(!/^tiktok/i.test(String(c.origin||''))) return;
+  const cid=conversationRoot(c.id);
+  const prior=await sb.from('cx_voucher_requests').select('id').eq('conversation_id',cid).eq('status','pending');
+  const waiting=!prior.error&&prior.data&&prior.data.length;
+  const ask=waiting
+    ?'A 20% TikTok voucher is already requested on this ticket. Add the goodwill sentence to the reply again?'
+    :'Request a one-time 20% TikTok Shop voucher for this customer?\n\nThe voucher card "Goodwill 20% - CS only" is sent in this chat with your reply. Nothing is posted until you press Send.';
+  if(!confirm(ask)) return;
+  const btn=document.getElementById('act-discount-btn');
+  if(btn){btn.disabled=true;btn.textContent='Requesting…'}
+  const {data,error}=await sb.rpc('cx_request_tiktok_voucher',{p_conversation_id:c.id});
+  const row=Array.isArray(data)?data[0]:data;
+  if(error||!row||!row.id){
+    alert(window.EggsyDisplay?EggsyDisplay.voucherErrorMessage(error):'Could not request a TikTok voucher. Nothing was added to the reply.');
+    if(btn){btn.disabled=false;btn.textContent='Discount voucher (20%)'}
+    return;
+  }
+  try{
+    const lang=writingInEnglish()?'en':(c._replyLang||'en');
+    const sentence=window.EggsyDisplay?EggsyDisplay.voucherSentence(lang):"As a gesture of goodwill, we've sent you a one-time 20% off voucher in this chat. You can claim it from the voucher card and use it on your next order in our TikTok Shop.";
+    const ta=document.getElementById('replybox');
+    if(!ta||ta.value.indexOf(sentence)<0){
+      if(!placeInReply(sentence)) alert('The voucher was requested, but the reply box is not open. Add this to the reply yourself:\n\n'+sentence);
+    }
+    if(!row.already_pending){
+      const note=window.EggsyDisplay?EggsyDisplay.voucherNote(row.requested_by||''):('TikTok goodwill voucher requested by '+(row.requested_by||''));
+      showDiscountNote(note);
+    }
+    await loadVoucherStatus(c);
+    if(isTikTokShop(c)&&row.id){
+      const act=await sb.from('cx_actions').select('id,status').eq('conversation_id',cid).eq('type','follow_up').eq('details->>kind','goodwill_voucher').eq('details->>voucher_request_id',row.id).limit(1);
+      const action=act.data&&act.data[0];
+      if(action&&action.status==='pending'){
+        const sent=await callTikTokShop({action:'voucher_send',cx_action_id:action.id,origin:c.origin});
+        if(sent&&(sent.error==='already_claimed'||sent.message==='already claimed')) alert('already claimed');
+      }
+    }
+  }finally{
+    if(btn&&btn.isConnected){btn.disabled=false;btn.textContent='Discount voucher (20%)'}
   }
 }
 async function recordExistingOrder(c, existing, host){
@@ -1500,16 +1613,28 @@ async function openReplacementModal(c, host, existing){
   const cancel=el('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=closeActModal;
   m.bar.append(cancel);
 }
-async function openMcfModal(c, host, existing){
+async function openMcfModal(c, host, existing, opts){
+  opts=opts||{};
   itemEdit=false;
-  if(!existing) existing=replacementToUpdate('mcf');
-  const prev=(existing&&existing.details)||{};
+  if(!existing&&!opts.tiktok) existing=replacementToUpdate('mcf');
+  const prev=Object.assign({}, opts.prefill||{}, (existing&&existing.details)||{});
   const m=actModal('Amazon MCF — whole game');
   m.body.append(el('p','hint','Eggsy CX cannot place the Amazon order yet (no SP-API). Copy these fields into the MCF create-order form, then paste the MCF order ID and mark it placed. The Order ID must be the original TikTok Shop, Amazon or Shopify order number — not a new number.'));
   const marketSel=el('select');
   Object.entries(MCF_MARKET).forEach(([v,meta])=>{const o=el('option',null,meta.label);o.value=v;marketSel.append(o)});
   marketSel.value=prev.marketplace&&MCF_MARKET[prev.marketplace]?prev.marketplace:defaultMcfMarket(c, prev.address&&prev.address.countryCode);
   const mw=el('div');mw.append(el('label',null,'Marketplace'),marketSel);m.body.append(mw);
+  let fulfilSel=null, confirmTick=null;
+  if(opts.tiktok){
+    fulfilSel=el('select');
+    const options=window.EggsyDisplay?EggsyDisplay.tiktokFulfilmentOptions():[{value:'amazon_mcf',label:'Amazon MCF'},{value:'finishing_line_uk',label:'The Finishing Line UK'},{value:'forceget_us',label:'Forceget US'}];
+    options.forEach(function(opt){const o=el('option',null,opt.label);o.value=opt.value;fulfilSel.append(o)});
+    fulfilSel.value=prev.fulfilment==='finishing_line_uk'||prev.fulfilment==='forceget_us'?prev.fulfilment:'amazon_mcf';
+    const fw=el('div');fw.append(el('label',null,'Fulfilment'),fulfilSel);m.body.append(fw);
+    const tickL=el('label','req');confirmTick=el('input');confirmTick.type='checkbox';
+    tickL.append(confirmTick,document.createTextNode(' Customer has confirmed they want this'));
+    m.body.append(tickL);
+  }
   const orderId=field('Order ID (original channel order number)',{value:''});m.body.append(orderId.w);
   const speed=el('select');
   [['Standard','Standard'],['Expedited','Expedited']].forEach(([v,l])=>{const o=el('option',null,l);o.value=v;speed.append(o)});
@@ -1525,7 +1650,8 @@ async function openMcfModal(c, host, existing){
   const savedAddr=prev.address&&(prev.address.address1||prev.address.zip);
   if(savedAddr){Object.keys(af).forEach(k=>lockField(af[k], prev.address[k]||''));}
   if(prev.original_order_id) lockField(orderId.i, prev.original_order_id);
-  if(prev.marketplace&&MCF_MARKET[prev.marketplace]) lockField(marketSel, prev.marketplace);
+  if(prev.marketplace&&MCF_MARKET[prev.marketplace]&&!opts.tiktok) lockField(marketSel, prev.marketplace);
+  if(opts.tiktok&&prev.marketplace&&MCF_MARKET[prev.marketplace]) marketSel.value=prev.marketplace;
   if(!savedAddr){
     const pre=ticketPrefill(c, existing);
     Object.keys(af).forEach(k=>{if(pre.address&&pre.address[k]) setAuto(af[k], pre.address[k], pre.sources[k]||'from the ticket')});
@@ -1562,12 +1688,15 @@ async function openMcfModal(c, host, existing){
   const link=el('a','btn','Open MCF create-order page');link.target='_blank';link.rel='noopener';
   function currentDetails(){
     const address={};Object.keys(af).forEach(k=>address[k]=af[k].value.trim());
-    return buildMcfDetails(c,{
+    const built=buildMcfDetails(c,{
       marketplace:marketSel.value,original_order_id:orderId.i.value.trim(),shipping_speed:speed.value,
       plain_packaging:plain.checked,address,items:selected.filter(it=>it.seller_sku||it.asin||it.fnsku||it.title),
       reason:reason.i.value.trim(),mcf_order_id:mcfId.i.value.trim(),
       displayableOrderDateTime:prev.sp_api&&prev.sp_api.displayableOrderDateTime
     });
+    if(fulfilSel) built.fulfilment=fulfilSel.value;
+    if(fulfilSel&&fulfilSel.value!=='amazon_mcf') built.kind='tiktok_fallback';
+    return built;
   }
   function refreshCopy(){
     const blankSku=selected.some(it=>(it.title||it.asin)&&!it.seller_sku);
@@ -1590,7 +1719,7 @@ async function openMcfModal(c, host, existing){
     link.href=d.mcf_create_url;
     link.textContent='Open MCF create-order page ('+d.marketplace+')';
   }
-  [marketSel,speed,plain,orderId.i,reason.i,mcfId.i].concat(Object.keys(af).map(k=>af[k])).forEach(i=>{
+  [marketSel,speed,plain,orderId.i,reason.i,mcfId.i].concat(fulfilSel?[fulfilSel]:[]).concat(Object.keys(af).map(k=>af[k])).forEach(i=>{
     i.addEventListener('input',refreshCopy);i.addEventListener('change',refreshCopy);
   });
   marketSel.addEventListener('change',()=>{marketSel.dataset.touched='1'});
@@ -1623,15 +1752,17 @@ async function openMcfModal(c, host, existing){
     if(!details.address.firstName||!details.address.lastName){m.setErr('Add a first and last name.',true);return}
     if(!details.address.address1||!details.address.city||!details.address.zip||!details.address.countryCode){m.setErr('Fill in address line 1, city, postcode and country code.',true);return}
     if(needsProvince(details.address.countryCode)&&!details.address.province){m.setErr('County / state is required for the US, Canada and Australia.',true);return}
-    if(markPlaced&&!details.mcf_order_id){m.setErr('Paste the MCF order ID from Seller Central before marking it placed.',true);return}
+    if(opts.tiktok&&(!confirmTick||!confirmTick.checked)){m.setErr('Tick that the customer has confirmed they want this.',true);return}
+    if(markPlaced&&details.fulfilment==='amazon_mcf'&&!details.mcf_order_id){m.setErr('Paste the MCF order ID from Seller Central before marking it placed.',true);return}
     if(prev.source) details.source=prev.source;
     if(prev.reply_queue_id) details.reply_queue_id=prev.reply_queue_id;
     if(prev.draft_id) details.draft_id=prev.draft_id;
     details.awaiting_details=false;
-    const status=markPlaced?'created':'pending';
+    const status=markPlaced&&details.fulfilment==='amazon_mcf'?'created':'pending';
     const email=(await sb.auth.getUser()).data.user.email;
+    if(opts.tiktok){details.customer_confirmed_at=new Date().toISOString();details.confirmed_by=email;details.source_origin=c.origin}
     let error,data;
-    if(existing){
+    if(existing&&existing.id){
       const res=await sb.from('cx_actions').update({status,details,updated_at:new Date().toISOString()}).eq('id',existing.id).select('id').single();
       error=res.error;data=res.data||{id:existing.id};
     }else{
@@ -1639,9 +1770,12 @@ async function openMcfModal(c, host, existing){
       error=res.error;data=res.data;
     }
     if(error){m.setErr(error.message,true);return}
-    const note=markPlaced
+    const fulfilLab=details.fulfilment==='forceget_us'?'Forceget US':(details.fulfilment==='finishing_line_uk'?'The Finishing Line UK':'Amazon MCF');
+    const note=details.fulfilment&&details.fulfilment!=='amazon_mcf'
+      ?('TikTok replacement logged for '+fulfilLab+'. Order '+details.original_order_id+'. Logged for Eggsy to action in Seller Center')
+      :(markPlaced
       ?('Amazon MCF replacement placed for a whole game. Original order ID '+details.original_order_id+'. MCF order ID '+details.mcf_order_id+'. '+details.marketplace+' · '+(details.plain_packaging?'plain packaging':'Amazon packaging')+' · '+details.shipping_speed+'.')
-      :('Amazon MCF replacement prepared for a whole game. Original order ID '+details.original_order_id+'. Copy the fields into Seller Central, then record the MCF order ID.');
+      :('Amazon MCF replacement prepared for a whole game. Original order ID '+details.original_order_id+'. Copy the fields into Seller Central, then record the MCF order ID.'));
     await logNote(c,note,'note:action:'+data.id);
     closeActModal();await reloadActions(c,host);
   }
@@ -1956,6 +2090,168 @@ async function openReturnModal(c, host){
   m.bar.append(go,cancel);
 }
 
+function tiktokShopGroup(c, host){
+  const g=el('div','tiktokshop');g.dataset.tiktokShop='1';
+  g.append(el('h4',null,'TikTok Shop'));
+  const bar=el('div','actbtns');
+  const refund=el('button','btn purple','Refund');refund.type='button';refund.onclick=()=>openTikTokRefund(c,host);
+  const ret=el('button','btn purple ghost','Return');ret.type='button';ret.onclick=()=>openTikTokReturn(c,host);
+  const rep=el('button','btn purple ghost','Replacement');rep.type='button';rep.onclick=()=>openTikTokReplacement(c,host);
+  const voucher=el('button','btn purple ghost','Discount voucher (20%)');voucher.type='button';voucher.id='act-discount-btn';
+  voucher.title='Request a one-time 20% TikTok Shop voucher and add a note to the reply. The voucher card is sent in the chat with the reply. Nothing is posted until you press Send.';
+  voucher.onclick=()=>requestTiktokVoucher(c);
+  bar.append(refund,ret,rep,voucher);g.append(bar);
+  return g;
+}
+function customerConfirmedTick(host){
+  const lab=el('label','req');const box=el('input');box.type='checkbox';
+  lab.append(box,document.createTextNode(' Customer has confirmed they want this'));
+  host.append(lab);return box;
+}
+async function staffEmail(){try{const got=await sb.auth.getUser();return (got.data&&got.data.user&&got.data.user.email)||''}catch(e){return ''}}
+async function callTikTokShop(payload){
+  const {data:{session}}=await sb.auth.getSession();
+  let res;
+  try{res=await fetch(SUPABASE_URL+'/functions/v1/tiktok-shop',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(session&&session.access_token),apikey:SUPABASE_KEY},body:JSON.stringify(payload)})}
+  catch(e){return {ok:false,error:'tiktok_api_not_connected'}}
+  if(res.status===404) return {ok:false,error:'tiktok_api_not_connected'};
+  let body={};try{body=await res.json()}catch(e){body={ok:false,error:'tiktok_api_not_connected'}}
+  return body&&typeof body==='object'?body:{ok:false,error:'tiktok_api_not_connected'};
+}
+function tiktokOutcome(r){
+  if(!r||r.error==='tiktok_api_not_connected') return 'Logged for Eggsy to action in Seller Center';
+  if(r.error==='already_claimed'||r.message==='already claimed') return 'already claimed';
+  if(r.ok) return '';
+  return r.message||r.error||'TikTok Shop could not do that.';
+}
+async function saveTikTokAction(c, spec){
+  const email=await staffEmail();
+  const now=new Date().toISOString();
+  const details=Object.assign({}, spec.details||{}, {customer_confirmed_at:now, confirmed_by:email, source_origin:c.origin, source_order:c.order_number||null});
+  const status=spec.status||'pending';
+  const open=(actList||[]).find(a=>a.type===spec.type&&['cancelled','done'].indexOf(a.status)<0&&(a.details||{}).tiktok_shop_mode===spec.mode);
+  if(open&&open.status==='created'&&String((open.details||{}).idempotency_key||'')===open.id) return {id:open.id, details:open.details, already:true};
+  let res;
+  if(open) res=await sb.from('cx_actions').update({status,details,updated_at:now}).eq('id',open.id).select('id').single();
+  else res=await sb.from('cx_actions').insert({conversation_id:c.id,type:spec.type,status,details,created_by:email}).select('id').single();
+  if(res.error) return {error:res.error};
+  return {id:(res.data&&res.data.id)||(open&&open.id), details};
+}
+async function runTikTokWrite(c, host, saved, actionName){
+  const r=await callTikTokShop({action:actionName,cx_action_id:saved.id,origin:c.origin});
+  const msg=tiktokOutcome(r);
+  if(msg==='Logged for Eggsy to action in Seller Center'){
+    await logNote(c,'Logged for Eggsy to action in Seller Center. '+actionName.replace(/_/g,' ')+'.','note:tiktok:'+saved.id);
+    return {ok:true, logged:true, message:msg};
+  }
+  if(msg) return {ok:false, message:msg};
+  return {ok:true, result:r};
+}
+function tiktokLinePrice(orders){
+  let line=null;
+  (orders||[]).forEach(o=>{(o.cx_order_items||[]).forEach(it=>{if(!line&&it.price!=null&&Number(it.price)>0) line=Object.assign({currency:it.currency||o.currency},it)})});
+  if(!line) return {amount:'',currency:'',title:''};
+  const amount=window.EggsyDisplay?EggsyDisplay.tiktokPartialAmount(line.price):'';
+  return {amount,currency:line.currency||'',title:line.title||line.sku||'item'};
+}
+async function openTikTokRefund(c, host){
+  const linked=await loadLinkedOrders(c.id);
+  const partial=tiktokLinePrice(linked.orders);
+  const m=actModal('TikTok Shop refund');
+  m.body.append(el('p','hint','Full refund, 20% of the item price, or approve the buyer’s open request. Nothing is sent to the customer from here.'));
+  const mode=el('select');
+  [['full','Full refund'],['partial','20% partial'],['approve','Approve the buyer’s open request']].forEach(([v,l])=>{const o=el('option',null,l);o.value=v;mode.append(o)});
+  const mw=el('div');mw.append(el('label',null,'Refund'),mode);m.body.append(mw);
+  const amt=field('Amount',{value:''});
+  const cur=field('Currency',{value:partial.currency||(c.origin==='tiktok_us'?'USD':'GBP')});
+  const ret=field('Buyer return id',{placeholder:'Only for approving an open request'});
+  m.body.append(amt.w,cur.w,ret.w);
+  const hint=el('div','hint','');m.body.append(hint);
+  function sync(){
+    const partialOn=mode.value==='partial';
+    amt.w.hidden=mode.value==='approve';
+    ret.w.hidden=mode.value!=='approve';
+    if(partialOn){amt.i.value=partial.amount;hint.textContent=partial.title?('20% of the item price for '+(partial.title)+'. You can edit the amount.'):'20% of the item price. You can edit the amount.';}
+    else if(mode.value==='full'){amt.i.value='';hint.textContent='TikTok calculates the full refund. Leave the amount blank.';}
+    else hint.textContent='Approves the return the buyer already opened.';
+  }
+  mode.onchange=sync;sync();
+  const tick=customerConfirmedTick(m.body);
+  const go=el('button','btn','Confirm refund');go.type='button';
+  go.onclick=async()=>{
+    if(!tick.checked){m.setErr('Tick that the customer has confirmed they want this.',true);return}
+    if(mode.value==='partial'&&!amt.i.value.trim()){m.setErr('Enter the 20% amount.',true);return}
+    go.disabled=true;
+    const details={tiktok_shop_mode:'refund_'+mode.value,mode:mode.value,order_id:c.order_number||null,currency:cur.i.value.trim(),amount:mode.value==='partial'?amt.i.value.trim():null,refund_total:mode.value==='partial'?amt.i.value.trim():null,return_id:mode.value==='approve'?(ret.i.value.trim()||null):null};
+    const saved=await saveTikTokAction(c,{type:'refund',mode:details.tiktok_shop_mode,details});
+    if(saved.error){go.disabled=false;m.setErr(saved.error.message,true);return}
+    const ran=await runTikTokWrite(c,host,saved,'refund_execute');
+    if(!ran.ok){go.disabled=false;m.setErr(ran.message,true);return}
+    closeActModal();await reloadActions(c,host);
+    if(ran.logged) alert(ran.message);
+  };
+  const cancel=el('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=closeActModal;
+  m.bar.append(go,cancel);
+}
+async function openTikTokReturn(c, host){
+  const m=actModal('TikTok Shop return');
+  m.body.append(el('p','hint','Adds the return steps to the reply in the customer’s language, and logs the return. Approve once the buyer has opened it, or when the parcel arrives. Nothing is posted until you press Send.'));
+  const ret=field('Return id, if the buyer already opened one',{});m.body.append(ret.w);
+  const tick=customerConfirmedTick(m.body);
+  async function logged(mode, decision){
+    if(!tick.checked){m.setErr('Tick that the customer has confirmed they want this.',true);return}
+    const details={tiktok_shop_mode:mode,decision:decision||null,return_id:ret.i.value.trim()||null,order_id:c.order_number||null};
+    const saved=await saveTikTokAction(c,{type:'return',mode,details});
+    if(saved.error){m.setErr(saved.error.message,true);return null}
+    return saved;
+  }
+  const steps=el('button','btn purple','Add return steps');steps.type='button';
+  steps.onclick=async()=>{
+    if(!tick.checked){m.setErr('Tick that the customer has confirmed they want this.',true);return}
+    const saved=await saveTikTokAction(c,{type:'return',mode:'return_steps',status:'expected',details:{tiktok_shop_mode:'return_steps',order_id:c.order_number||null,return_id:ret.i.value.trim()||null}});
+    if(saved.error){m.setErr(saved.error.message,true);return}
+    const lang=writingInEnglish()?'en':(c._replyLang||'en');
+    const sentence=window.EggsyDisplay?EggsyDisplay.tiktokReturnSteps(lang):EggsyDisplayFallbackReturn();
+    if(!placeInReply(sentence)) alert('The return is logged, but the reply box is not open. Add this to the reply yourself:\n\n'+sentence);
+    await logNote(c,'Return steps added to the reply. Logged for Eggsy to action in Seller Center','note:tiktok:'+saved.id);
+    closeActModal();await reloadActions(c,host);
+    alert('Logged for Eggsy to action in Seller Center');
+  };
+  async function approve(decision){
+    const saved=await logged(decision==='APPROVE_RECEIVED_PACKAGE'?'return_received':'return_approve',decision);
+    if(!saved) return;
+    const ran=await runTikTokWrite(c,host,saved,'return_approve');
+    if(!ran.ok){m.setErr(ran.message,true);return}
+    closeActModal();await reloadActions(c,host);
+    if(ran.logged) alert(ran.message);
+  }
+  const ok=el('button','btn purple ghost','Approve return');ok.type='button';ok.onclick=()=>approve('APPROVE_RETURN');
+  const got=el('button','btn purple ghost','Approve parcel received');got.type='button';got.onclick=()=>approve('APPROVE_RECEIVED_PACKAGE');
+  const reject=el('button','btn purple ghost','Reject return');reject.type='button';
+  reject.onclick=async()=>{
+    const saved=await logged('return_reject','REJECT_RETURN');
+    if(!saved) return;
+    const ran=await runTikTokWrite(c,host,saved,'return_reject');
+    if(!ran.ok){m.setErr(ran.message,true);return}
+    closeActModal();await reloadActions(c,host);
+    if(ran.logged) alert(ran.message);
+  };
+  const cancel=el('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=closeActModal;
+  m.bar.append(steps,ok,got,reject,cancel);
+}
+function EggsyDisplayFallbackReturn(){return 'Please request the return in this chat, then send the item back tracked with your order number inside the parcel. Reply here with the tracking number once it is on the way.'}
+async function openTikTokReplacement(c, host){
+  const linked=await loadLinkedOrders(c.id);
+  const order=(linked.orders||[])[0]||null;
+  const market=c.origin==='tiktok_us'?'US':'UK';
+  const items=(order&&order.cx_order_items||[]).map(it=>{
+    const cls=window.EggsyPrefill?EggsyPrefill.classifySku(it.sku||''):{seller_sku:it.sku||'',asin:'',fnsku:''};
+    return {title:it.title||'',seller_sku:cls.seller_sku||'',asin:cls.asin||'',fnsku:cls.fnsku||'',quantity:it.qty||1,price:it.price};
+  });
+  const prefill={marketplace:market,original_order_id:(order&&order.platform_order_id)||c.order_number||'',items,fulfilment:'amazon_mcf',source:'tiktok_order_card',currency:(order&&order.currency)||(market==='US'?'USD':'GBP'),cx_order_id:order&&order.id};
+  const open=(actList||[]).find(a=>a.type==='replacement'&&['cancelled','failed','done'].indexOf(a.status)<0&&(a.details||{}).source==='tiktok_order_card');
+  openMcfModal(c,host,open||null,{tiktok:true,prefill});
+}
 // Instant channels: re-check for a few seconds so the Sent / Failed badge appears without reloading.
 async function watchSend(id){for(let i=0;i<10;i++){await new Promise(r=>setTimeout(r,2500));if(sel!==id)return;
  const {data}=await sb.from('reply_queue').select('status,email_note').eq('conversation_id',id).in('status',['queued','sending']);
@@ -2198,8 +2494,8 @@ function paintOrderCard(host,c,orders,actHost){
   host.append(block);
  });
  const quick=el('div','actbtns');
- const rep=el('button','btn','Send replacement');rep.type='button';rep.onclick=()=>openReplacementModal(c,actHost);
- const refb=el('button','btn ghost','Refund');refb.type='button';refb.onclick=()=>openRefundModal(c,actHost);
+ const rep=el('button','btn','Send replacement');rep.type='button';rep.onclick=()=>isTikTokShop(c)?openTikTokReplacement(c,actHost):openReplacementModal(c,actHost);
+ const refb=el('button','btn ghost','Refund');refb.type='button';refb.onclick=()=>isTikTokShop(c)?openTikTokRefund(c,actHost):openRefundModal(c,actHost);
  quick.append(rep,refb);host.append(quick)}
 async function flagReplacement(c,order,host){
  const labels={never_arrived:'Never arrived',missing:'Missing',damaged:'Damaged',wrong_item:'Wrong item'};

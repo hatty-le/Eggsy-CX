@@ -289,6 +289,67 @@
     return 'Discount code ' + tidy(code) + ' issued by ' + tidy(email);
   }
 
+  // TikTok Chat Voucher. No code: the card is sent in the chat by the poster.
+  // Same language set as discountSentence (en, and de/fr/es/it/nl).
+  function voucherSentence(lang) {
+    var L = langCode(lang);
+    var lines = {
+      en: "As a gesture of goodwill, we've sent you a one-time 20% off voucher in this chat. You can claim it from the voucher card and use it on your next order in our TikTok Shop.",
+      de: 'Als Geste des Entgegenkommens haben wir Ihnen in diesem Chat einen einmaligen Gutschein für 20% Rabatt geschickt. Sie können ihn über die Gutscheinkarte einlösen und bei Ihrer nächsten Bestellung in unserem TikTok Shop verwenden.',
+      fr: "En geste de bonne volonté, nous vous avons envoyé dans cette conversation un bon à usage unique pour 20 % de réduction. Vous pouvez le récupérer depuis la carte du bon et l'utiliser pour votre prochaine commande sur notre TikTok Shop.",
+      es: 'Como gesto de buena voluntad, le hemos enviado en este chat un cupón de un solo uso para un 20% de descuento. Puede canjearlo desde la tarjeta del cupón y usarlo en su próximo pedido en nuestra TikTok Shop.',
+      it: 'Come gesto di buona volontà, le abbiamo inviato in questa chat un buono monouso per uno sconto del 20%. Può riscattarlo dalla scheda del buono e usarlo per il suo prossimo ordine sul nostro TikTok Shop.',
+      nl: 'Als gebaar van goede wil hebben we u in deze chat een eenmalige voucher voor 20% korting gestuurd. U kunt deze claimen via de voucherkaart en gebruiken voor uw volgende bestelling in onze TikTok Shop.'
+    };
+    return lines[L] || lines.en;
+  }
+
+  function voucherNote(email) {
+    return 'TikTok goodwill voucher requested by ' + tidy(email);
+  }
+
+  function tiktokShopOrigin(origin) {
+    return origin === 'tiktok_uk' || origin === 'tiktok_us';
+  }
+
+  // 20% of one cx_orders line price. The ticket can still edit the amount.
+  function tiktokPartialAmount(price) {
+    if (price == null || String(price).trim() === '') return '';
+    var n = Number(price);
+    if (!isFinite(n) || n < 0) return '';
+    return (Math.round(n * 20) / 100).toFixed(2);
+  }
+
+  function tiktokFulfilmentOptions() {
+    return [
+      {value: 'amazon_mcf', label: 'Amazon MCF'},
+      {value: 'finishing_line_uk', label: 'The Finishing Line UK'},
+      {value: 'forceget_us', label: 'Forceget US'}
+    ];
+  }
+
+  // Return steps, kept above the EN/DE/NL sign-off by appendReply.
+  function tiktokReturnSteps(lang) {
+    var L = langCode(lang);
+    var lines = {
+      en: 'Please request the return in this chat, then send the item back tracked with your order number inside the parcel. Reply here with the tracking number once it is on the way.',
+      de: 'Bitte beantragen Sie die Rücksendung in diesem Chat und schicken Sie den Artikel nachverfolgt zurück, mit Ihrer Bestellnummer im Paket. Antworten Sie hier mit der Sendungsnummer, sobald das Paket unterwegs ist.',
+      nl: 'Vraag de retour in deze chat aan en stuur het artikel daarna aangetekend terug, met uw bestelnummer in het pakket. Antwoord hier met het trackingnummer zodra het onderweg is.'
+    };
+    return lines[L] || lines.en;
+  }
+
+  function voucherErrorMessage(error) {
+    var raw = '';
+    if (error && typeof error === 'object') raw = String(error.message || error.details || error.error || '');
+    else raw = String(error || '');
+    var msg = raw.replace(/^cx_request_tiktok_voucher:\s*/i, '').trim();
+    if (/sign in/i.test(msg)) return 'Sign in again, then try Discount voucher. Nothing was requested.';
+    if (/only tiktok/i.test(msg)) return 'This voucher is only for TikTok Shop tickets. Nothing was requested.';
+    if (!msg) return 'Could not request a TikTok voucher. Nothing was added to the reply.';
+    return 'Could not request a TikTok voucher: ' + msg + ' Nothing was added to the reply.';
+  }
+
   function discountErrorMessage(error) {
     var raw = '';
     if (error && typeof error === 'object') raw = String(error.message || error.details || error.error || '');
@@ -713,6 +774,13 @@
     discountSentence: discountSentence,
     discountNote: discountNote,
     discountErrorMessage: discountErrorMessage,
+    voucherSentence: voucherSentence,
+    voucherNote: voucherNote,
+    voucherErrorMessage: voucherErrorMessage,
+    tiktokShopOrigin: tiktokShopOrigin,
+    tiktokPartialAmount: tiktokPartialAmount,
+    tiktokFulfilmentOptions: tiktokFulfilmentOptions,
+    tiktokReturnSteps: tiktokReturnSteps,
     insertAtCursor: insertAtCursor,
     appendReply: appendReply,
     replySignoffs: replySignoffs,
