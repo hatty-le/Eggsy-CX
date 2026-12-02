@@ -56,6 +56,29 @@ assert.ok(deAppend.value.includes('Danke.\n\nCODE\n\n' + deSign), deAppend.value
 const empty = D.appendReply('', 'CODE', D.replySignoffs());
 assert.strictEqual(empty.value, 'CODE');
 
+// Discount code button: a caret at the end (after the sign-off) must still
+// insert above the sign-off. That is the usual state of the reply box.
+const afterSign = 'Thanks.\n\n' + sign;
+const endCaret = D.placeReplyText(afterSign, EN, D.replySignoffs(), afterSign.length, afterSign.length);
+assert.ok(endCaret.value.startsWith('Thanks.\n\n' + EN + '\n\n' + sign), endCaret.value);
+assert.ok(endCaret.value.endsWith(sign), endCaret.value);
+assert.ok(!/Team\n\nAs a gesture/.test(endCaret.value), 'code must not follow the sign-off');
+
+const startCaret = D.placeReplyText(afterSign, EN, D.replySignoffs(), 0, 0);
+assert.strictEqual(startCaret.value, endCaret.value);
+
+const deBody = 'Danke.\n\n' + deSign;
+const dePlaced = D.placeReplyText(deBody, D.discountSentence('de', 'EGG-20', 20), D.replySignoffs(), deBody.length, deBody.length);
+assert.ok(dePlaced.value.includes('Danke.\n\n' + D.discountSentence('de', 'EGG-20', 20) + '\n\n' + deSign), dePlaced.value);
+
+// An explicit selection in the body can still insert there.
+const midSel = D.placeReplyText('Hello world\n\n' + sign, 'CODE', D.replySignoffs(), 6, 11);
+assert.strictEqual(midSel.value, 'Hello\n\nCODE\n\n' + sign);
+
+// A selection that starts in the sign-off still goes above it.
+const signSel = D.placeReplyText(afterSign, 'CODE', D.replySignoffs(), afterSign.indexOf(sign), afterSign.length);
+assert.ok(signSel.value.startsWith('Thanks.\n\nCODE\n\n' + sign), signSel.value);
+
 const pages = ['inbox', 'waiting', 'resolved', 'junk'].map(function (name) {
   return fs.readFileSync(path.join(__dirname, '../site', name, 'index.html'), 'utf8');
 });
@@ -77,5 +100,7 @@ assert.ok(fn.includes('confirm(ask)'));
 assert.ok(!fn.includes('reply_queue'));
 assert.ok(fn.includes('placeInReply'));
 assert.ok(fn.includes('cx_log_action_note'));
+assert.ok(html.includes('EggsyDisplay.placeReplyText'));
+assert.ok(!/function placeInReply\([\s\S]*?hasCursor/.test(html));
 
 console.log('discount tests ok');
