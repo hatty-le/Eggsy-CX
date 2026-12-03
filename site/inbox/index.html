@@ -1166,7 +1166,7 @@ function adoptShopifyItems(selected, lines, mode, host, onChange, saved){
   return true;
 }
 function isTikTokShop(c){return !!(c&&(c.origin==='tiktok_uk'||c.origin==='tiktok_us'))}
-function isPlaceholderAction(a){const d=a&&a.details||{};if(d.fulfilment==='finishing_line_uk'||d.fulfilment==='forceget_us')return false;return !!(a&&a.type==='replacement'&&a.status==='pending'&&!isMcf(d)&&d.kind!=='part'&&d.fulfilment!=='shopify_3pl'&&d.fulfilment!=='amazon_mcf')}
+function isPlaceholderAction(a){const d=a&&a.details||{};if(d.queue==='grok')return false;if(d.fulfilment==='finishing_line_uk'||d.fulfilment==='forceget_us')return false;return !!(a&&a.type==='replacement'&&a.status==='pending'&&!isMcf(d)&&d.kind!=='part'&&d.fulfilment!=='shopify_3pl'&&d.fulfilment!=='amazon_mcf')}
 function replacementToUpdate(kind){
   const list=actList||[];
   const live=a=>a.type==='replacement'&&['cancelled','failed','done'].indexOf(a.status)<0;
@@ -1316,7 +1316,11 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
     }
     let line=actStatusLabel(a)+' · '+(a.type==='replacement'?'Replacement':a.type==='refund'?'Refund':a.type==='sample'?'Sample':'Return');
     if(a.type==='sample'){line=({pending:'To request',created:'Requested on monday',done:'Sent',cancelled:'Cancelled',failed:'Failed'}[a.status]||actStatusLabel(a))+' · Sample'+(d.recipient?' for '+d.recipient:'')+(d.games?' · '+d.games:'')}
-    if(a.type==='replacement'&&d.flag_reason){
+    if(a.type==='replacement'&&d.queue==='grok'){
+      line=(a.status==='pending'?'Waiting for Grok to place':actStatusLabel(a))+' · '+(d.item_kind==='game'?'Whole game':'Replacement part');
+      if(d.original_order_id) line+=' · Order '+d.original_order_id;
+      if(d.placed_order_id) line+=' · placed as '+d.placed_order_id;
+    }else if(a.type==='replacement'&&d.flag_reason){
       const fl={never_arrived:'Never arrived',missing:'Missing',damaged:'Damaged',wrong_item:'Wrong item'};
       line='Flagged replacement · '+(fl[d.flag_reason]||d.flag_reason);
       if(d.original_order_id) line+=' · Order '+d.original_order_id;
@@ -1377,7 +1381,7 @@ function renderActPanel(host,c,list){const sig=(list||[]).map(x=>x.id+':'+x.stat
       const cx=el('button','btn ghost','Cancel sample');cx.type='button';cx.onclick=async()=>{if(!confirm('Cancel this sample request?'))return;const {error}=await sb.from('cx_actions').update({status:'cancelled',updated_at:new Date().toISOString()}).eq('id',a.id);if(error){alert(error.message);return}await logNote(c,'Sample request cancelled.','note:action-cancel:'+a.id);await reloadActions(c,host)};acts.append(cx);
     }
     if(isPlaceholderAction(a)){const b=el('button','btn','Fill in replacement');b.type='button';b.onclick=()=>openReplacementModal(c,host);acts.append(b)}
-    if(a.status==='pending'&&a.type==='replacement'&&!isMcf(d)&&!isPlaceholderAction(a)){const b=el('button','btn ghost','Record Shopify order #');b.type='button';
+    if(a.status==='pending'&&a.type==='replacement'&&d.queue!=='grok'&&!isMcf(d)&&!isPlaceholderAction(a)){const b=el('button','btn ghost','Record Shopify order #');b.type='button';
       b.onclick=()=>recordExistingOrder(c,a,host);acts.append(b)}
     if(acts.childNodes.length) row.append(acts);
     box.append(row);
@@ -1594,22 +1598,53 @@ async function logAwaitingDetails(c, host){
   await logNote(c,'Asking the customer for details before a replacement. Nothing issued yet.','note:action:'+id);
   closeActModal();await reloadActions(c,host);
 }
-async function openReplacementModal(c, host, existing){
+// One click: log a pending replacement for Grok to place. Grok reads the customer's messages and the order
+// for the name, address, order number and item, so nothing is typed here (Hatty, 3 Dec 2026).
+async function queueReplacementForGrok(c, host, itemKind){
+  const open=(actList||[]).filter(a=>a.type==='replacement'&&['cancelled','failed','done'].indexOf(a.status)<0);
+  const placeholder=open.find(isPlaceholderAction);
+  const same=open.find(a=>(a.details||{}).queue==='grok'&&(a.details||{}).item_kind===itemKind);
+  if(same){alert('A '+(itemKind==='game'?'whole-game':'part')+' replacement is already waiting for Grok on this ticket.');return}
+  const email=(await sb.auth.getUser()).data.user.email;
+  let order=null;
+  try{const linked=await loadLinkedOrders(c.id);order=(linked&&linked.orders||[])[0]||null}catch(e){}
+  const items=(order&&order.cx_order_items||[]).map(it=>({title:it.title||'',sku:it.sku||'',quantity:it.qty||1}));
+  const name=c.customer_name||((previewMap[c.id]||{}).buyer_name)||'';
+  const hints={item_kind:itemKind,queue:'grok',placed_by:'grok',gather_from_messages:true,
+    channel:c.origin||'',original_order_id:(order&&order.platform_order_id)||c.order_number||'',customer_name:name,
+    order_items:items,requested_by:email,requested_at:new Date().toISOString(),source:'one_click'};
+  let error,id;
+  if(placeholder){
+    const details=Object.assign({},placeholder.details||{},hints);delete details.awaiting_details;
+    const res=await sb.from('cx_actions').update({status:'pending',details,updated_at:new Date().toISOString()}).eq('id',placeholder.id).select('id').single();
+    error=res.error;id=placeholder.id;
+  }else{
+    const res=await sb.from('cx_actions').insert({conversation_id:c.id,type:'replacement',status:'pending',details:hints,created_by:email}).select('id').single();
+    error=res.error;id=res.data&&res.data.id;
+  }
+  if(error){alert(error.message);return}
+  await logNote(c,(itemKind==='game'?'Whole-game':'Part')+' replacement queued for Grok to place. Grok takes the name, address, order number and item from the messages.','note:action:'+id);
+  closeActModal();await reloadActions(c,host);
+}
+async function openReplacementModal(c, host, existing, opts){
+  opts=opts||{};
   if(existing&&isMcf(existing.details)) return openMcfModal(c,host,existing);
-  if(existing&&existing.type==='replacement'&&!isPlaceholderAction(existing)) return openPartReplacementModal(c,host);
-  const m=actModal('Send a replacement');
-  m.body.append(el('p','hint','Whole games go out through Amazon Multi-Channel Fulfilment. Parts and accessories still go to the 3PL as a free Shopify order.'));
+  if(existing&&existing.type==='replacement'&&!isPlaceholderAction(existing)&&(existing.details||{}).queue!=='grok') return openPartReplacementModal(c,host);
+  const m=actModal('Replacement');
+  m.body.append(el('p','hint','One click. It goes to the RRR pending queue and Grok places it, using the name, address, order number and item from the customer\'s messages.'));
   const choice=el('div','actchoice');
   const game=el('button','btn','Whole game');game.type='button';
-  game.append(el('span','hint','Amazon MCF — copy these details into Seller Central, use plain packaging, then record the MCF order ID. The Order ID must be the original channel order number.'));
-  game.onclick=()=>openMcfModal(c,host);
-  const part=el('button','btn ghost','Part or accessory');part.type='button';
-  part.append(el('span','hint','Free Shopify order to The Finishing Line or Forceget, same routing as website orders.'));
-  part.onclick=()=>openPartReplacementModal(c,host);
+  game.onclick=()=>{game.disabled=true;queueReplacementForGrok(c,host,'game').finally(()=>{game.disabled=false})};
+  const part=el('button','btn','Replacement part');part.type='button';
+  part.onclick=()=>{part.disabled=true;queueReplacementForGrok(c,host,'part').finally(()=>{part.disabled=false})};
   const ask=el('button','btn ghost','Asking for details first, nothing issued yet');ask.type='button';
-  ask.append(el('span','hint','Logs a pending replacement and does not order or ship anything. A reply that only asks for details can then be sent.'));
+  ask.append(el('span','hint','Logs a pending replacement and does not order or ship anything.'));
   ask.onclick=()=>logAwaitingDetails(c,host);
   choice.append(game,part,ask);m.body.append(choice);
+  const manual=el('details','hint');manual.append(el('summary',null,'Fill in the details myself'));
+  const mg=el('button','btn ghost','Whole game form');mg.type='button';mg.onclick=()=>opts.tiktok?openTikTokReplacementForm(c,host):openMcfModal(c,host);
+  const mp=el('button','btn ghost','Part form');mp.type='button';mp.onclick=()=>openPartReplacementModal(c,host);
+  manual.append(mg,mp);m.body.append(manual);
   const cancel=el('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=closeActModal;
   m.bar.append(cancel);
 }
@@ -2240,7 +2275,8 @@ async function openTikTokReturn(c, host){
   m.bar.append(steps,ok,got,reject,cancel);
 }
 function EggsyDisplayFallbackReturn(){return 'Please request the return in this chat, then send the item back tracked with your order number inside the parcel. Reply here with the tracking number once it is on the way.'}
-async function openTikTokReplacement(c, host){
+async function openTikTokReplacement(c, host){return openReplacementModal(c,host,null,{tiktok:true})}
+async function openTikTokReplacementForm(c, host){
   const linked=await loadLinkedOrders(c.id);
   const order=(linked.orders||[])[0]||null;
   const market=c.origin==='tiktok_us'?'US':'UK';

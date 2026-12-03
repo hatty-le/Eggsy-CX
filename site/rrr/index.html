@@ -137,6 +137,7 @@ function drawSum(){const s=$('sum');s.innerHTML='';
  const vouchers=rows.filter(r=>r.type==='follow_up'&&isTodo(r)).length;const vc=el('div','card');vc.append(el('b',null,String(vouchers)),el('span',null,'Vouchers to do'));s.append(vc)}
 function money(d){const a=d.amount!=null?String(d.amount):'';const cur=d.amount_currency||d.currency||'';return a?(cur&&!/[£$€]/.test(a)?a+' '+cur:a):''}
 function summary(r){const d=r.details||{};const bits=[];
+ if(r.type==='replacement'&&d.queue==='grok')bits.push((d.item_kind==='game'?'Whole game':'Replacement part')+' · Grok places it from the messages');
  const m=money(d);if(m)bits.push(m);
  const items=Array.isArray(d.items)?d.items.map(i=>(i.title||i.seller_sku||i.name||'item')+' × '+(i.quantity||1)).join(', '):(d.games||d.item||d.what||'');if(items)bits.push(items);
  const reason=d.reason||d.flag_reason||'';if(reason)bits.push('Reason: '+String(reason).replace(/_/g,' '));
