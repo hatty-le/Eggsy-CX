@@ -342,6 +342,33 @@ function matchAmazon(text: string) {
   return null;
 }
 
+/**
+ * Amazon A-to-z Guarantee claim notices (atoz-guarantee-no-reply@amazon.*) carry a real customer dispute,
+ * so they are imported into the order's ticket. Only that sender, and only subjects naming a claim on an
+ * Amazon order number; every other Amazon no-reply notice stays filtered.
+ */
+const ATOZ_DOMAINS: Array<[string, string, string]> = [
+  ["amazon.com", "amazon_us", "Amazon US"],
+  ["amazon.co.uk", "amazon_uk", "Amazon UK"],
+  ["amazon.de", "amazon_de", "Amazon DE"],
+  ["amazon.fr", "amazon_fr", "Amazon FR"],
+  ["amazon.it", "amazon_it", "Amazon IT"],
+  ["amazon.es", "amazon_es", "Amazon ES"],
+  ["amazon.nl", "amazon_nl", "Amazon NL"],
+  ["amazon.se", "amazon_se", "Amazon SE"],
+  ["amazon.pl", "amazon_pl", "Amazon PL"],
+  ["amazon.com.be", "amazon_be", "Amazon BE"],
+  ["amazon.ca", "amazon_other", "Amazon CA"],
+];
+function matchAtozClaim(fromA: string, subject: string) {
+  const m = fromA.match(/^atoz-guarantee(?:-no-reply)?@(.+)$/);
+  if (!m) return null;
+  if (!/\b\d{3}-\d{7}-\d{7}\b/.test(subject)) return null;
+  if (!/claim|r[ée]clamation|reclamaci[oó]n|reclamo|anspruch|garantie|a-to-z|a-z/i.test(subject)) return null;
+  const hit = ATOZ_DOMAINS.find(([d]) => m[1] === d);
+  return hit ? { origin: hit[1], shop: hit[2] } : null;
+}
+
 function extractOrderNumber(subject: string, body: string): string | null {
   const amazon = `${subject}\n${body}`.match(/\b(\d{3}-\d{7}-\d{7})\b/);
   if (amazon) return amazon[1];
@@ -743,45 +770,80 @@ function isCorporateSender(fromA: string, subject: string, body: string): boolea
 }
 
 
-function classify(msg: GmailMessage, from: string, replyTo: string, subject: string, body: string) {
+/** Domains whose IP notices are platform paperwork (Brand Registry, takedown acknowledgements): keep skipping these. */
+const PLATFORM_NOTICE_ROOTS = [
+  "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.it", "amazon.es", "amazon.nl", "amazon.se",
+  "amazon.pl", "amazon.ca", "amazon.com.be", "amazon.com.au", "amazon.co.jp", "walmart.com", "tiktok.com",
+  "bytedance.com", "ebay.com", "ebay.co.uk", "etsy.com", "temu.com", "aliexpress.com", "alibaba.com",
+  "shopify.com", "google.com", "meta.com", "facebook.com", "instagram.com", "corsearch.com",
+];
+function isPlatformNotice(fromA: string): boolean {
+  const domain = emailDomain(fromA);
+  return PLATFORM_NOTICE_ROOTS.some((root) => isDomainOrSubdomain(domain, root));
+}
+
+/** A person wrote it (not a no-reply, notification or system address). */
+function isPersonAddress(addr: string): boolean {
+  return Boolean(addr) && !AUTOMATED_LOCAL_PART.test(emailLocalPart(addr));
+}
+
+/** Trade, partnership, licensing and press enquiries. Used only for company (non free-mail) senders. */
+function isBusinessEnquiry(subject: string, body: string): boolean {
+  const hay = `${subject}\n${body}`.toLowerCase();
+  return /\b(?:wholesale|wholesaler|trade (?:account|price|pricing|enquiry|inquiry|terms)|distribut(?:or|ors|ion|e your)|stockists?|retailers?|b2b|faire|ankorstore|price list|line sheet|stock(?:ing)? (?:your|our) (?:games|products|range)|licens(?:e|ing)|partnership|sponsorship|supplier|quotation|request for quote|media (?:enquiry|inquiry)|press (?:enquiry|inquiry|release)|interview request|invoice (?:attached|for)|remittance|statement of account|cease and desist|letter before action|legal notice|without prejudice|trade ?mark infringement|copyright infringement)\b/.test(hay);
+}
+
+type Classified =
+  | { kind: "outgoing" }
+  | { kind: "skip"; reason: string }
+  | { kind: "ingest"; origin: string; shop: string; nonCs?: string };
+
+/**
+ * nonCs (Hatty, 4 Dec 2026): business mail from people is pulled in as non-customer email
+ * (its own page, auto-forwarded to the named colleague or Mich, never replied to by Eggsy).
+ * No-reply and system mail, junk pitches and platform paperwork are still skipped.
+ */
+function classify(msg: GmailMessage, from: string, replyTo: string, subject: string, body: string): Classified {
   const fromA = addrOf(from);
   if (fromA === HEY) return { kind: "outgoing" as const };
-  // Run before channel routing so Shopify/Wix forms are also skipped.
-  if (isJobOrRecruitment(subject, body)) return { kind: "skip" as const, reason: "job" };
-  if (isIpInfringementNotice(subject, body)) return { kind: "skip" as const, reason: "ip" };
-
   const hay = `${from} ${replyTo} ${subject}`;
-  const amazon = matchAmazon(hay);
-  if (amazon) {
-    // Marketplace mail that lands in hey@. tagMmc runs after the junk, corporate,
-    // colleague-forward and Marty-forward filters. Direct amazon/tiktok/walmart
-    // imports are tagged by the messages_tag_mmc trigger, which calls the same classifier.
-    return { kind: "ingest" as const, origin: amazon.origin, shop: amazon.shop };
-  }
-
-  if (
-    fromA === "mailer@shopify.com" ||
+  const isShopifyForm = fromA === "mailer@shopify.com" ||
     /via shopify contact form/i.test(from) ||
     /^contact form:/i.test(subject) ||
-    /^new customer message on /i.test(subject)
-  ) {
-    // Shopify form. Tagged by tagMmc after the filters above, not inside this return.
-    return { kind: "ingest" as const, origin: "shopify_form", shop: shopifyShop(subject, body) };
-  }
-
-  if (
-    /@wix\.com$/i.test(fromA) ||
+    /^new customer message on /i.test(subject);
+  const isWixForm = /@wix\.com$/i.test(fromA) ||
     /@crm\.wix\.com$/i.test(fromA) ||
     /murdermysterycases/i.test(fromA) ||
     /you received a new message from .{0,120}wix/i.test(body) ||
-    (/you have received a new notification from murder mystery cases/i.test(subject) && /contact email:/i.test(body))
-  ) {
-    // Wix form. This origin is MMC-only; tagMmc applies the shared classifier after the filters above.
+    (/you have received a new notification from murder mystery cases/i.test(subject) && /contact email:/i.test(body));
+
+  // Job applications and IP notices: non-customer email when a person sent them, otherwise skipped as before.
+  const special = isJobOrRecruitment(subject, body) ? "job" : isIpInfringementNotice(subject, body) ? "ip" : "";
+  if (special) {
+    if (isShopifyForm) return { kind: "ingest" as const, origin: "shopify_form", shop: shopifyShop(subject, body), nonCs: special };
+    if (isWixForm) return { kind: "ingest" as const, origin: "wix_mmc_form", shop: "Murder Mystery Cases (Wix form)", nonCs: special };
+    if (matchAtozClaim(fromA, subject) || matchAmazon(hay)) return { kind: "skip" as const, reason: special };
+    if (isAutomated(fromA, subject) || !isPersonAddress(fromA)) return { kind: "skip" as const, reason: special };
+    if (special === "ip" && isPlatformNotice(fromA)) return { kind: "skip" as const, reason: special };
+    return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body), nonCs: special };
+  }
+
+  const atoz = matchAtozClaim(fromA, subject);
+  if (atoz) return { kind: "ingest" as const, origin: atoz.origin, shop: atoz.shop };
+  const amazon = matchAmazon(hay);
+  if (amazon) {
+    return { kind: "ingest" as const, origin: amazon.origin, shop: amazon.shop };
+  }
+
+  if (isShopifyForm) {
+    return { kind: "ingest" as const, origin: "shopify_form", shop: shopifyShop(subject, body) };
+  }
+
+  if (isWixForm) {
     return { kind: "ingest" as const, origin: "wix_mmc_form", shop: "Murder Mystery Cases (Wix form)" };
   }
 
   if (/message from walmart\.com customer/i.test(subject) || /marketplace\.walmart/i.test(hay)) {
-    // Walmart buyer mail. Same post-filter MMC tagging as the other marketplace branches.
     return { kind: "ingest" as const, origin: "walmart", shop: "Walmart US" };
   }
 
@@ -796,23 +858,33 @@ function classify(msg: GmailMessage, from: string, replyTo: string, subject: str
       || ("tiktok_us" as const);
     const origin = regionOrigin;
     const shop = origin === "tiktok_uk" ? "TikTok UK" : origin === "tiktok_eu" ? "TikTok EU" : "TikTok US";
-    // TikTok buyer mail. Same post-filter MMC tagging as the other marketplace branches.
     return { kind: "ingest" as const, origin, shop };
   }
 
   // Creative collaboration (illustrators, game designers) must not be dropped as junk, automated subject, or corporate mail.
   if (isCreativeCollaboration(subject, body)) {
-    return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body) };
+    return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body), nonCs: "creative" };
   }
   if (isAutomated(fromA, subject)) return { kind: "skip" as const, reason: "automated" };
   if (isJunkPitch(fromA, subject, body)) return { kind: "skip" as const, reason: "junk" };
-  // email_hey only: corporate senders and purchase orders. Forms and marketplace origins already returned above.
-  if (isPurchaseOrder(subject, body)) return { kind: "skip" as const, reason: "purchase_order" };
-  const named = namedPersonSalutation(body);
-  const noReply = AUTOMATED_LOCAL_PART.test(emailLocalPart(fromA));
+  const person = isPersonAddress(fromA);
+  // email_hey only from here. Forms and marketplace origins already returned above.
+  if (isPurchaseOrder(subject, body)) {
+    if (!person) return { kind: "skip" as const, reason: "purchase_order" };
+    return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body), nonCs: "purchase_order" };
+  }
   if (isCorporateSender(fromA, subject, body)) {
-    // Named-colleague mail still comes in, unless it is a no-reply or system notification.
-    if (!(named && !noReply)) return { kind: "skip" as const, reason: "corporate" };
+    if (!person) return { kind: "skip" as const, reason: "corporate" };
+    return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body), nonCs: "corporate" };
+  }
+  // Company senders (not free mail) that are not a consumer order query: addressed to a person, or a trade enquiry.
+  if (person && !isFreeMailAddress(fromA) && !isConsumerCustomerQuery(subject, body) && !extractOrderNumber(subject, body)) {
+    if (namedPersonSalutation(body)) {
+      return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body), nonCs: "addressed_company" };
+    }
+    if (isBusinessEnquiry(subject, body)) {
+      return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body), nonCs: "business" };
+    }
   }
   return { kind: "ingest" as const, origin: "email_hey", shop: emailShop(subject, body) };
 }
@@ -1009,7 +1081,7 @@ async function findConversation(
 ) {
   const { data: byThread } = await sb
     .from("conversations")
-    .select("id, status, customer_handle, order_number, subject, last_message_at")
+    .select("id, status, customer_handle, order_number, subject, last_message_at, mail_kind")
     .eq("external_id", `${GMAIL_PREFIX}${threadId}`)
     .maybeSingle();
   if (byThread) return byThread;
@@ -1023,7 +1095,7 @@ async function findConversation(
   if (byMsgThread?.conversation_id) {
     const { data } = await sb
       .from("conversations")
-      .select("id, status, customer_handle, order_number, subject, last_message_at")
+      .select("id, status, customer_handle, order_number, subject, last_message_at, mail_kind")
       .eq("id", byMsgThread.conversation_id)
       .maybeSingle();
     if (data) return data;
@@ -1032,14 +1104,14 @@ async function findConversation(
   if (orderNumber && /^[0-9-]+$/.test(orderNumber) && origin.startsWith("amazon")) {
     const { data: byExt } = await sb
       .from("conversations")
-      .select("id, status, customer_handle, order_number, subject, last_message_at")
+      .select("id, status, customer_handle, order_number, subject, last_message_at, mail_kind")
       .eq("origin", origin)
       .eq("external_id", `amazon:${orderNumber}`)
       .maybeSingle();
     if (byExt) return byExt;
     const { data: byOrder } = await sb
       .from("conversations")
-      .select("id, status, customer_handle, order_number, subject, last_message_at")
+      .select("id, status, customer_handle, order_number, subject, last_message_at, mail_kind")
       .eq("origin", origin)
       .eq("order_number", orderNumber)
       .limit(1)
@@ -1056,6 +1128,7 @@ type ConversationRow = {
   order_number?: string | null;
   subject?: string | null;
   last_message_at?: string | null;
+  mail_kind?: string | null;
 };
 
 type IngestOpts = {
@@ -1214,17 +1287,6 @@ async function ingestQuotedHistory(
   return added;
 }
 
-// Shared SQL classifier. Colleague and Marty forwards have already been decided by the caller.
-async function tagMmc(sb: SupabaseClient, conversationId: string, forwarded: boolean) {
-  if (forwarded) {
-    const { error } = await sb.from("conversations").update({ is_mmc: false }).eq("id", conversationId);
-    if (error) console.error("mmc clear failed", conversationId, error.message);
-    return;
-  }
-  const { error } = await sb.rpc("cx_refresh_conversation_mmc", { p_id: conversationId });
-  if (error) console.error("mmc tag failed", conversationId, error.message);
-}
-
 async function ingestMessage(sb: SupabaseClient, msg: GmailMessage, opts: IngestOpts = {}) {
   const afterMs = opts.afterMs;
   const sentAtMs = Number(msg.internalDate || 0);
@@ -1300,10 +1362,12 @@ async function ingestMessage(sb: SupabaseClient, msg: GmailMessage, opts: Ingest
       external_id: `${GMAIL_PREFIX}${msg.threadId}`,
       last_message_at: sentAt,
       topic: inferTopic(subject, storedBody),
+      // Set on insert, before the message lands, so drafters never see non-customer email in the Inbox.
+      mail_kind: classified.nonCs ? "non_cs" : "cs",
       created_at: now,
       updated_at: now,
     };
-    const { data, error } = await sb.from("conversations").insert(insert).select("id, status, customer_handle, order_number, subject, last_message_at").maybeSingle();
+    const { data, error } = await sb.from("conversations").insert(insert).select("id, status, customer_handle, order_number, subject, last_message_at, mail_kind").maybeSingle();
     if (error) {
       const again = await findConversation(sb, classified.origin, msg.threadId, orderNumber);
       if (!again) throw error;
@@ -1356,14 +1420,13 @@ async function ingestMessage(sb: SupabaseClient, msg: GmailMessage, opts: Ingest
         historical: opts.historical,
         customerName,
         sentAt,
+        // An existing thread keeps its kind; a new thread takes the classifier's call.
+        nonCs: (conv.mail_kind || (classified.nonCs ? "non_cs" : "cs")) === "non_cs",
       });
     } catch (e) {
       console.error("maybeAutoForward failed", conv.id, e instanceof Error ? e.message : e);
     }
   }
-  // Junk, corporate, colleague-forward and Marty-forward have already run (classify skips
-  // the first two; maybeAutoForward does the forwards). Only then tag the ticket.
-  await tagMmc(sb, conv.id, forward?.action === "forwarded");
   return { action: "ingested", conversation_id: conv.id, reopened: reopen, forward };
 }
 
@@ -1701,10 +1764,16 @@ async function maybeRenewWatch(sb: SupabaseClient, force = false) {
   if (!force && exp && exp - Date.now() > WATCH_RENEW_MS) {
     return { renewed: false, expiration: state?.watch_expiration, error: null as string | null };
   }
+  // No active watch (never created, or the last forced attempt failed): the 5-minute sync does not
+  // retry; the daily gmail-hey-watch cron (mode "watch", forced) is the only retry path.
+  if (!force && !exp) {
+    return { renewed: false, expiration: null, error: null as string | null, skipped: "no_active_watch" };
+  }
   const watch = await renewWatch();
   if (watch.error) {
     const prev = await getState(sb);
-    await saveState(sb, { last_error: [ (prev as any)?.last_error, `watch: ${watch.error}` ].filter(Boolean).join("; ") });
+    const base = String((prev as any)?.last_error || "").replace(/;?\s*watch: .*$/s, "").trim();
+    await saveState(sb, { last_error: [ base || null, `watch: ${watch.error}` ].filter(Boolean).join("; ") });
     return { renewed: false, expiration: state?.watch_expiration || null, error: watch.error };
   }
   const patch: Record<string, unknown> = {
@@ -1741,16 +1810,21 @@ async function runSync(sb: SupabaseClient, opts: { after?: string; watch?: boole
   }
 
   const processed = await processIds(sb, ids, afterMs);
+  // Keep the last daily watch failure visible while there is no active watch.
+  const prevWatchErr = !state?.watch_expiration
+    ? (String((state as any)?.last_error || "").match(/watch: .*$/s)?.[0] ?? null)
+    : null;
   await saveState(sb, {
     history_id: nextHistoryId,
     last_synced_at: new Date().toISOString(),
     last_result: processed,
-    last_error: processed.errors ? `${processed.errors} message errors` : null,
+    last_error: [processed.errors ? `${processed.errors} message errors` : null, prevWatchErr].filter(Boolean).join("; ") || null,
   });
 
-  let watch: { renewed: boolean; expiration: string | null; error: string | null } | undefined;
+  let watch: { renewed: boolean; expiration: string | null; error: string | null; skipped?: string } | undefined;
   if (opts.watch !== false) {
-    watch = await maybeRenewWatch(sb, opts.watch === true);
+    // Never forced from sync/backfill; only mode "watch" forces a renewal.
+    watch = await maybeRenewWatch(sb, false);
   }
   return { ...processed, history_id: nextHistoryId, watch };
 }

@@ -7,8 +7,9 @@ import {
   isProtectedCsCustomerThread,
   namedPersonSalutation,
 } from "./mail-rules.ts";
+import { colleagueNotifyMode, pingColleague } from "./colleague-slack.ts";
 
-export const FUNCTION_VERSION = 20;
+export const FUNCTION_VERSION = 21;
 const FROM = "hey@luckyegg.co";
 const TEST_TO = "hey@luckyegg.co";
 const TICKET_ORIGIN = "https://eggsy-cx.vercel.app";
@@ -18,6 +19,12 @@ const NOTE_PREFIX = "note:auto-forward:";
 const NOTE_PENDING = "note:auto-forward:pending";
 const MARTY_INTRO = "Hey Marty, Is this one for you?";
 const COLLEAGUE_INTRO = "Forwarded automatically from hey@ by Eggsy CX – addressed to you.";
+const MICH_INTRO = "Forwarded automatically from hey@ by Eggsy CX – non-customer email that isn't addressed to anyone in particular, so it has come to you to deal with or pass on.";
+const MICH_EMAIL = "mich@luckyegg.co";
+export type FwdKind = "colleague" | "creative" | "mich";
+function introFor(kind: FwdKind) {
+  return kind === "creative" ? MARTY_INTRO : kind === "mich" ? MICH_INTRO : COLLEAGUE_INTRO;
+}
 
 export type GmFn = (path: string, init?: RequestInit) => Promise<any>;
 
@@ -29,6 +36,7 @@ export type Colleague = {
   display_name: string | null;
   last_name: string | null;
   active: boolean;
+  slack_user_id?: string | null;
 };
 
 type Att = { filename: string; mime: string; bytes: Uint8Array };
@@ -234,7 +242,7 @@ function ticketLine(cid: string) {
 export async function loadColleagues(sb: SupabaseClient): Promise<Colleague[]> {
   const { data, error } = await sb
     .from("cx_colleagues")
-    .select("id, first_name, aliases, email, display_name, last_name, active")
+    .select("id, first_name, aliases, email, display_name, last_name, active, slack_user_id")
     .eq("active", true);
   if (error) throw error;
   return (data || []) as Colleague[];
@@ -347,29 +355,19 @@ async function addNote(sb: SupabaseClient, cid: string, body: string, externalId
   }
 }
 
-async function placeHoldingReply(sb: SupabaseClient, cid: string) {
-  try {
-    const { error } = await sb.rpc("cx_place_holding_reply", { p_conversation: cid, p_replace: false });
-    if (error) console.error("holding reply: " + String(error.message || "").slice(0, 160));
-  } catch (e) {
-    console.error("holding reply: " + String(e instanceof Error ? e.message : e).slice(0, 160));
-  }
-}
-
-// Cancel anything already queued so a customer reply does not go out with the forward.
-// Leave suggested drafts alone: cx_place_holding_reply keeps an unsent draft, or writes the holding reply.
 async function supersedeDrafts(sb: SupabaseClient, cid: string) {
   const now = new Date().toISOString();
+  await sb.from("suggested_drafts").update({ superseded: true, superseded_at: now }).eq("conversation_id", cid).eq("superseded", false);
   await sb.from("reply_queue").update({
     status: "cancelled",
     cancelled_at: now,
     cancelled_by: "eggsy-auto-forward",
     updated_at: now,
-  }).eq("conversation_id", cid).in("status", ["queued", "ready", "sending"]);
+  }).eq("conversation_id", cid).eq("status", "queued");
 }
 
 function composePlain(opts: {
-  kind: "colleague" | "creative";
+  kind: FwdKind;
   cid: string;
   from: string;
   date: string;
@@ -378,7 +376,7 @@ function composePlain(opts: {
   body: string;
   skipped: string[];
 }) {
-  const intro = opts.kind === "creative" ? MARTY_INTRO : COLLEAGUE_INTRO;
+  const intro = introFor(opts.kind);
   const lines = [
     intro,
     "",
@@ -402,7 +400,7 @@ async function composeFromGmail(
   gm: GmFn,
   conv: Conv,
   sourceExt: string,
-  kind: "colleague" | "creative",
+  kind: FwdKind,
   storedBody: string,
   storedSubject: string,
   storedFrom: string,
@@ -438,8 +436,8 @@ async function composeFromGmail(
   return { subject: fwdSubject(subject), plain, atts, skipped, replyTo, original_chars: body.length };
 }
 
-function formatOk(kind: "colleague" | "creative", plain: string, subject: string, cid: string) {
-  const intro = kind === "creative" ? MARTY_INTRO : COLLEAGUE_INTRO;
+function formatOk(kind: FwdKind, plain: string, subject: string, cid: string) {
+  const intro = introFor(kind);
   return {
     intro: plain.startsWith(intro),
     ticket: plain.includes(TICKET_ORIGIN + "/inbox/?c=" + cid),
@@ -459,19 +457,22 @@ async function recordForward(
   sb: SupabaseClient,
   conv: Conv,
   opts: {
-    kind: "colleague" | "creative";
+    kind: FwdKind;
     toEmail: string;
     toName: string;
     sourceExt: string;
     gmailId: string;
     subject: string;
     test: boolean;
+    why?: string;
   },
 ) {
   if (opts.test) return;
   const now = new Date().toISOString();
   const note = opts.kind === "creative"
     ? "Forwarded automatically to Marty (" + opts.toEmail + ") as a creative collaboration. No customer reply was sent."
+    : opts.kind === "mich"
+    ? "Forwarded automatically to " + opts.toName + " (" + opts.toEmail + "). Non-customer email" + (opts.why ? " (" + opts.why + ")" : " not addressed to anyone in particular") + ". No reply was sent."
     : "Forwarded automatically to " + opts.toName + " (" + opts.toEmail + "). Addressed to them. No customer reply was sent.";
   await addNote(sb, conv.id, note, NOTE_PREFIX + opts.sourceExt);
   const { error: actErr } = await sb.from("cx_actions").insert({
@@ -511,23 +512,57 @@ async function recordForward(
     order_number: conv.order_number || null,
     channel: "email",
     body: note,
-    route: opts.kind === "creative" ? "marty-creative-forward" : "colleague-forward",
-    approved_by: "hatty-rule-2026-11-17",
+    route: opts.kind === "creative" ? "marty-creative-forward" : opts.kind === "mich" ? "non-cs-mich-forward" : "colleague-forward",
+    approved_by: opts.kind === "mich" ? "hatty-rule-2026-12-04" : "hatty-rule-2026-11-17",
     sent_by: "eggsy-auto-forward",
     external_id: sentExt,
   });
   if (logErr && !String(logErr.message || "").toLowerCase().includes("duplicate")) {
     console.error("auto-forward sent_log failed", conv.id, logErr.message);
   }
-  await sb.from("conversations").update({ status: "resolved", status_changed_at: now, updated_at: now }).eq("id", conv.id);
+  // Every email forward is non-customer email: it moves to /email-other/ (Hatty, 4 Dec 2026).
+  await sb.from("conversations").update({ status: "resolved", status_changed_at: now, updated_at: now, mail_kind: "non_cs" }).eq("id", conv.id);
   await supersedeDrafts(sb, conv.id);
-  await placeHoldingReply(sb, conv.id);
 }
 
 export type ForwardPlan =
-  | { action: "forward"; kind: "colleague" | "creative"; to: Colleague; reason: string }
+  | { action: "forward"; kind: FwdKind; to: Colleague; reason: string; why?: string }
   | { action: "note"; body: string; externalId: string }
   | { action: "skip"; reason: string };
+
+/**
+ * Non-customer email (Hatty, 4 Dec 2026): forward to the colleague it is addressed to; creative
+ * collaborations to Marty; everything else (addressed to Lucky Egg, or to a name we can't place) to Mich.
+ * Always by email, never the Slack heads-up, and never a customer reply.
+ */
+export function planNonCsForward(opts: {
+  body: string;
+  subject: string;
+  colleagues: Colleague[];
+  marty: Colleague | null;
+  mich: Colleague | null;
+}): ForwardPlan {
+  const toMich = (reason: string, why?: string): ForwardPlan =>
+    opts.mich
+      ? { action: "forward", kind: "mich", to: opts.mich, reason, why }
+      : { action: "note", body: "Non-customer email – Mich is not in the colleague list, so it was not forwarded. Needs a person.", externalId: "note:non-cs-no-mich" };
+  const addressed = namedPersonSalutation(opts.body);
+  if (addressed) {
+    const match = matchColleague(addressed, opts.colleagues, opts.subject, opts.body);
+    if (match.kind === "unique") {
+      return { action: "forward", kind: "colleague", to: match.colleague, reason: "addressed_to_" + match.colleague.first_name };
+    }
+    if (match.kind === "ambiguous") {
+      const names = match.matches.map((c) => c.display_name || c.first_name).join(" or ");
+      return toMich("addressed_ambiguous", "addressed to " + addressed.name + ", could be " + names);
+    }
+    return toMich("addressed_unknown", "addressed to " + addressed.name + ", who isn't in the colleague list");
+  }
+  if (isCreativeCollaboration(opts.subject, opts.body) && opts.marty) {
+    return { action: "forward", kind: "creative", to: opts.marty, reason: "creative_collaboration" };
+  }
+  return toMich("not_addressed");
+}
 
 export function planForward(opts: {
   origin: string;
@@ -537,8 +572,13 @@ export function planForward(opts: {
   hasPriorReply: boolean;
   colleagues: Colleague[];
   marty: Colleague | null;
+  nonCs?: boolean;
+  mich?: Colleague | null;
 }): ForwardPlan {
   if (!EMAIL_CS_ORIGINS.has(opts.origin)) return { action: "skip", reason: "not_email_origin" };
+  if (opts.nonCs) {
+    return planNonCsForward({ body: opts.body, subject: opts.subject, colleagues: opts.colleagues, marty: opts.marty, mich: opts.mich || null });
+  }
   const addressed = namedPersonSalutation(opts.body);
   if (addressed) {
     if (isProtectedCsCustomerThread(addressed.name, opts.orderNumber, opts.hasPriorReply)) {
@@ -589,6 +629,7 @@ export async function maybeAutoForward(
     historical?: boolean;
     customerName?: string;
     sentAt?: string;
+    nonCs?: boolean;
   },
 ): Promise<{ action: string; detail?: string }> {
   if (opts.historical) return { action: "skipped", detail: "historical" };
@@ -598,6 +639,7 @@ export async function maybeAutoForward(
 
   const colleagues = await loadColleagues(sb);
   const marty = colleagues.find((c) => c.email === "marty@luckyegg.co") || null;
+  const mich = colleagues.find((c) => c.email === MICH_EMAIL) || null;
   let hasPriorReply = false;
   const { data: outs } = await sb.from("messages").select("id").eq("conversation_id", opts.conv.id).eq("direction", "outbound").limit(1);
   hasPriorReply = Boolean(outs?.length);
@@ -610,11 +652,30 @@ export async function maybeAutoForward(
     hasPriorReply,
     colleagues,
     marty,
+    nonCs: Boolean(opts.nonCs),
+    mich,
   });
   if (plan.action === "skip") return { action: "skipped", detail: plan.reason };
   if (plan.action === "note") {
     await addNote(sb, opts.conv.id, plan.body, plan.externalId);
     return { action: "noted", detail: plan.body };
+  }
+  // Switch (cx_settings.colleague_notify_mode): "slack" replaces the colleague email forward with a
+  // Slack heads-up. Default "email" keeps the old behaviour. Marty creative forwards are unchanged.
+  if (!opts.nonCs && plan.kind === "colleague" && (await colleagueNotifyMode(sb)) === "slack") {
+    try {
+      return await pingColleague(sb, {
+        conv: opts.conv,
+        colleague: plan.to,
+        sourceExt: opts.sourceExternalId,
+        subject: opts.subject,
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error("colleague ping failed", opts.conv.id, msg);
+      await addNote(sb, opts.conv.id, "Addressed to " + (plan.to.display_name || plan.to.first_name) + " – Slack heads-up failed and needs retry.", "note:colleague-ping-failed:" + opts.sourceExternalId);
+      return { action: "ping_failed", detail: msg.slice(0, 180) };
+    }
   }
   try {
     const made = await composeFromGmail(
@@ -629,7 +690,7 @@ export async function maybeAutoForward(
     );
     const checks = formatOk(plan.kind, made.plain, made.subject, opts.conv.id);
     if (!checks.intro || !checks.fwd_subject || !checks.from) {
-      await addNote(sb, opts.conv.id, "Addressed to " + (plan.to.display_name || plan.to.first_name) + " – forward could not be formatted. Needs retry.", "note:auto-forward-failed:" + opts.sourceExternalId);
+      await addNote(sb, opts.conv.id, "Forward to " + (plan.to.display_name || plan.to.first_name) + " could not be formatted. Needs retry.", "note:auto-forward-failed:" + opts.sourceExternalId);
       return { action: "format_failed" };
     }
     const toHeader = (plan.to.display_name ? plan.to.display_name + " <" + plan.to.email + ">" : plan.to.email);
@@ -642,6 +703,7 @@ export async function maybeAutoForward(
       gmailId: String(sent.id || ""),
       subject: made.subject,
       test: false,
+      why: plan.why,
     });
     return { action: "forwarded", detail: plan.kind + ":" + plan.to.email };
   } catch (e) {
@@ -650,7 +712,7 @@ export async function maybeAutoForward(
     await addNote(
       sb,
       opts.conv.id,
-      "Addressed to " + (plan.to.display_name || plan.to.first_name) + " – forward failed and needs retry. Nothing was marked sent.",
+      "Forward to " + (plan.to.display_name || plan.to.first_name) + " failed and needs retry. Nothing was marked sent.",
       "note:auto-forward-failed:" + opts.sourceExternalId,
     );
     return { action: "send_failed", detail: msg.slice(0, 180) };
@@ -663,8 +725,10 @@ export async function handleForwardModes(
   body: any,
 ): Promise<{ handled: boolean; response?: Record<string, unknown> }> {
   const mode = String(body?.mode || "");
-  if (mode !== "colleague_forward_test" && mode !== "colleague_forward") return { handled: false };
+  if (mode !== "colleague_forward_test" && mode !== "colleague_forward" && mode !== "colleague_forward_plan") return { handled: false };
   const test = mode === "colleague_forward_test";
+  // Plan only: says who it would go to. Sends nothing and writes nothing.
+  const planOnly = mode === "colleague_forward_plan";
   const ids: string[] = [];
   if (body.conversation_id) ids.push(String(body.conversation_id));
   if (Array.isArray(body.conversation_ids)) ids.push(...body.conversation_ids.map((x: any) => String(x)));
@@ -672,12 +736,13 @@ export async function handleForwardModes(
 
   const colleagues = await loadColleagues(sb);
   const marty = colleagues.find((c) => c.email === "marty@luckyegg.co") || null;
+  const mich = colleagues.find((c) => c.email === MICH_EMAIL) || null;
   const results: any[] = [];
 
   for (const cid of ids) {
     const { data: conv } = await sb
       .from("conversations")
-      .select("id, origin, status, customer_name, customer_handle, subject, order_number, last_message_at")
+      .select("id, origin, status, customer_name, customer_handle, subject, order_number, last_message_at, mail_kind")
       .eq("id", cid)
       .maybeSingle();
     if (!conv) {
@@ -696,7 +761,7 @@ export async function handleForwardModes(
       continue;
     }
     const sourceExt = String(latest.external_id || "");
-    if (!test && sourceExt && await alreadyForwarded(sb, cid, sourceExt)) {
+    if (!test && !planOnly && sourceExt && await alreadyForwarded(sb, cid, sourceExt)) {
       results.push({ conversation_id: cid, ok: true, action: "already_forwarded" });
       continue;
     }
@@ -709,7 +774,13 @@ export async function handleForwardModes(
       hasPriorReply,
       colleagues,
       marty,
+      nonCs: (conv as any).mail_kind === "non_cs" || body.non_cs === true,
+      mich,
     });
+    if (planOnly) {
+      results.push({ conversation_id: cid, ok: true, action: "plan", plan: plan.action === "forward" ? { action: "forward", kind: plan.kind, to: plan.to.email, reason: plan.reason, why: plan.why || null } : plan });
+      continue;
+    }
     if (plan.action === "skip") {
       results.push({ conversation_id: cid, ok: true, action: "skipped", reason: plan.reason });
       continue;
@@ -756,6 +827,7 @@ export async function handleForwardModes(
         gmailId: String(sent.id || ""),
         subject,
         test: false,
+        why: plan.why,
       });
     }
     results.push({
