@@ -139,6 +139,8 @@ details.elog div{margin-top:6px}
 .composer .foreign.stale .fbody{opacity:.55}
 .composer .foreign .fstate{font-size:12.5px;color:#7a5b00;margin-top:6px}
 .composer .foreign .fstate.bad{color:#b3261e}
+.composer .foreign textarea.fmanual{margin-top:6px;min-height:120px}
+.composer .foreign .btn{margin-top:6px}
 .composer .newer{font-size:13px;background:#efe7ff;border-radius:10px;padding:8px 12px;margin-bottom:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .composer .newer .btn{padding:5px 12px;font-size:13px}
 .tag.lang{background:#e6f0ff;color:#1f3d7a;letter-spacing:.04em}
@@ -796,19 +798,31 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
  const draftTx=custLang&&window.EggsyDisplay?EggsyDisplay.createReplyTranslation({lang:custLang,name:replyName,order:c.order_number||''}):null;
  const trBox=el('div','foreign');trBox.id='reply-foreign';
  const flab=el('div','flab');const fbody=el('div','fbody');fbody.id='reply-foreign-body';fbody.setAttribute('role','region');fbody.setAttribute('aria-readonly','true');
- const fstate=el('div','fstate');trBox.append(flab,fbody,fstate);if(!custLang)trBox.hidden=true;
+ const fstate=el('div','fstate');
+ // Manual fallback: when automatic translation is unavailable, staff write or paste the customer-language text themselves.
+ const mta=el('textarea','fmanual');mta.id='reply-foreign-manual';mta.maxLength=20000;mta.hidden=true;
+ const mok=el('button','btn ghost','Use this text as the reply');mok.type='button';mok.hidden=true;
+ trBox.append(flab,fbody,mta,mok,fstate);if(!custLang)trBox.hidden=true;
+ let manualTr=false,manualWhy='';
+ const MANUAL_NC='Automatic translation unavailable. Write or paste the '+(custLang?langName(custLang):'')+' reply yourself in the box above. It is sent exactly as you write it.';
+ const MANUAL_FAIL='Automatic translation failed. Write or paste the '+(custLang?langName(custLang):'')+' reply yourself in the box above. It is sent exactly as you write it.';
  let trTimer=null,markTimer=null,trGen=0,markedStale=false;
  const snap=()=>draftTx?draftTx.snapshot():null;
  function renderForeign(){if(!custLang)return;const s=snap();trBox.classList.toggle('stale',s.status!=='current');
-  flab.textContent=langName(custLang)+'. This is what will be sent. It follows the English above and can’t be edited.';
-  fbody.textContent=s.foreign||'';fstate.classList.toggle('bad',s.status==='error');
-  if(s.status==='current')fstate.textContent='This matches the English above.';
+  flab.textContent=manualTr?langName(custLang)+'. This is what will be sent. Automatic translation is unavailable, so you write it.':langName(custLang)+'. This is what will be sent. It follows the English above and can’t be edited.';
+  fbody.textContent=s.foreign||'';fbody.hidden=manualTr;mta.hidden=!manualTr;mok.hidden=!manualTr||s.status==='current'||!mta.value.trim();
+  if(manualTr&&!mta.value&&s.foreign&&document.activeElement!==mta)mta.value=s.foreign;
+  if(manualTr){mta.setAttribute('aria-label',langName(custLang)+' reply (sent exactly as written)');mta.placeholder='Write or paste the '+langName(custLang)+' reply here.'}
+  fstate.classList.toggle('bad',s.status==='error'&&!manualTr);
+  if(s.status==='current')fstate.textContent=manualTr?'Written by you. It is sent exactly as written. Check it matches the English above.':'This matches the English above.';
+  else if(manualTr&&s.status!=='translating')fstate.textContent=manualWhy||MANUAL_NC;
   else if(s.status==='translating')fstate.textContent='Translating…';
   else if(s.status==='error')fstate.textContent=s.error||'Could not translate.';
   else if(s.status==='empty')fstate.textContent=s.foreign?'This is not a translation of the English box yet.':'';
   else fstate.textContent='Out of date.';}
  function translationBlock(){if(!custLang)return '';const s=snap();if(!s||s.status==='empty'||s.status==='current')return '';
   if(s.status==='translating')return 'Translating into '+langName(custLang)+'… The reply can’t be sent until that finishes.';
+  if(manualTr)return (manualWhy||MANUAL_NC)+(mta.value.trim()&&s.status!=='current'?' Check it matches the English, then press “Use this text as the reply”.':'');
   if(s.status==='error')return s.error||'Could not translate. Nothing can be sent until the translation succeeds.';
   return 'Out of date. The '+langName(custLang)+' reply is not the translation of this English yet, so it can’t be sent.';}
  function saveLocal(){const st=lsGet(c.id);const same=cur&&sug&&ta.value===(custLang?(sug.body_en||''):(sug.body||''));const blank=!custLang&&!cur&&ta.value===SIGNOFF;
@@ -819,13 +833,18 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
   const row=Array.isArray(data)?data[0]:data;if(row&&row.ok===false)return {ok:false,moved:row.reason==='english_moved',error:row.reason||'not stored'};return {ok:true}}
  function markDraftEnglish(english){sb.rpc('cx_mark_draft_english',{p_conversation:c.id,p_english:english,p_language:custLang}).then(function(){},function(){})}
  async function runTranslation(gen,requested,text){if(!w.isConnected||gen!==trGen||!draftTx.markTranslating(requested))return;renderForeign();phCheck();markDraftEnglish(requested);let failed='';
+  if(manualTr&&manualWhy===MANUAL_NC){draftTx.fail(requested,MANUAL_NC);renderForeign();phCheck();return}
   try{const {data:{session}}=await sb.auth.getSession();
    const r=await fetch(SUPABASE_URL+'/functions/v1/translate-message',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(session&&session.access_token),apikey:SUPABASE_KEY},body:JSON.stringify({text:text,target:custLang})});
    const j=await r.json();if(gen!==trGen||!w.isConnected)return;
    if(!j||!j.ok||!j.text)failed=j&&j.error==='not_configured'?'Translation isn’t switched on yet (it needs the DeepL key in Supabase). Nothing can be sent until it is.':'Could not translate. Nothing can be sent until the translation succeeds.';
    else if(draftTx.accept(requested,j.text)){const s=snap();saveLocal();await storePair(s.english,s.foreign)}}
   catch(e){failed='Could not translate. Nothing can be sent until the translation succeeds.'}
-  if(gen!==trGen||!w.isConnected)return;if(failed)draftTx.fail(requested,failed);renderForeign();phCheck()}
+  if(gen!==trGen||!w.isConnected)return;if(failed){manualTr=true;manualWhy=/isn’t switched on/.test(failed)?MANUAL_NC:MANUAL_FAIL;draftTx.fail(requested,manualWhy)}renderForeign();phCheck()}
+ function useManual(){if(!manualTr||!draftTx)return;const s=snap();const v=mta.value;
+  if(!v.trim()){draftTx.fail(s.english,manualWhy||MANUAL_NC)}else if(draftTx.acceptManual)draftTx.acceptManual(s.english,v);else draftTx.accept(s.english,v);
+  saveLocal();renderForeign();phCheck()}
+ mta.oninput=useManual;mok.onclick=()=>{useManual();mta.focus()};
  function onEnglishChange(){if(!draftTx)return;const beforeQueueable=!!(snap()&&snap().canQueue);const step=draftTx.setEnglish(ta.value);renderForeign();
   if(step.action==='ready'){clearTimeout(trTimer);clearTimeout(markTimer);trGen++;markedStale=false;storePair(step.english,step.foreign);return}
   if(step.action!=='translate'){clearTimeout(trTimer);clearTimeout(markTimer);if(beforeQueueable&&snap().status!=='current')markDraftEnglish(ta.value);markedStale=false;return}
@@ -890,8 +909,8 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
   if(has){stm.style.color='#b3261e';stm.textContent=PH_MSG+' ('+(ta.value.match(PH_RE_G)||[]).length+' left)'}
   else if(gap){stm.style.color='#b3261e';stm.textContent=GAP_MSG}
   else if(inv){stm.style.color='#b3261e';stm.textContent=INV_MSG}
-  else if(tr){stm.style.color=snap()&&snap().status==='error'?'#b3261e':'#7a5b00';stm.textContent=tr}
-  else if(stm.textContent.indexOf(PH_MSG)===0||stm.textContent===GAP_MSG||stm.textContent===INV_MSG||stm.textContent.indexOf('Translating')===0||stm.textContent.indexOf('Out of date')===0||stm.textContent.indexOf('Could not translate')===0||stm.textContent.indexOf('Translation')===0){stm.textContent='';stm.style.color=''}
+  else if(tr){stm.style.color=snap()&&snap().status==='error'&&!manualTr?'#b3261e':'#7a5b00';stm.textContent=tr}
+  else if(stm.textContent.indexOf(PH_MSG)===0||stm.textContent===GAP_MSG||stm.textContent===INV_MSG||stm.textContent.indexOf('Translating')===0||stm.textContent.indexOf('Out of date')===0||stm.textContent.indexOf('Could not translate')===0||stm.textContent.indexOf('Translation')===0||stm.textContent.indexOf('Automatic translation')===0){stm.textContent='';stm.style.color=''}
   if(typeof syncReplacementButton==='function') syncReplacementButton();}
  reqc.onchange=phCheck;
  if(custLang&&snap().status==='stale')onEnglishChange();

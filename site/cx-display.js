@@ -631,6 +631,18 @@
         emit();
         return status === 'current';
       },
+      // Staff-written text (automatic translation unavailable): kept exactly as typed, no sign-off rewriting.
+      acceptManual: function (requestedEnglish, typed) {
+        if (normalizeDraft(english) !== normalizeDraft(requestedEnglish)) return false;
+        var out = String(typed == null ? '' : typed);
+        if (!normalizeDraft(out)) return false;
+        foreign = out;
+        foreignFor = normalizeDraft(english);
+        error = '';
+        status = draftStatus(english, foreign, foreignFor);
+        emit();
+        return status === 'current';
+      },
       fail: function (requestedEnglish, message) {
         if (normalizeDraft(english) !== normalizeDraft(requestedEnglish)) return false;
         status = 'error';
