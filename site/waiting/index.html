@@ -346,7 +346,7 @@ let convs=[],grp='email',sub='',dft='',scope='needs',draftMap={},msgHits={},read
 const MODES={inbox:{title:'Inbox',path:'/inbox/',intro:'Conversations that need a reply from us: the customer wrote last and it isn’t resolved. Newest first, like an email inbox.',empty:'Nothing needs a reply right now. 🎉',statuses:['open','awaiting_approval','awaiting_customer']},
  waiting:{title:'Waiting',path:'/waiting/',intro:'We’ve replied, or a reply is queued, sending or sent, and we’re waiting on the customer. A new customer message moves the conversation back to the Inbox.',empty:'No conversations are waiting on a customer.',statuses:['open','awaiting_approval','awaiting_customer']},
  resolved:{title:'Resolved',path:'/resolved/',intro:'Resolved customer conversations. A new customer message on a resolved conversation moves it back to the Inbox.',empty:'No resolved conversations yet.',statuses:['resolved']},
- non_cs:{title:'Non-customer email',path:'/email-other/',intro:'Business mail from people that isn’t customer service: retailers, suppliers, partners, purchase orders, job applications and legal notices. Each one is forwarded automatically to the colleague it’s addressed to, or to Mich if it isn’t addressed to anyone. Eggsy never drafts or sends replies here. Use “Move to customer service” if a customer ended up here by mistake.',empty:'No non-customer email. 🎉',statuses:['open','awaiting_approval','awaiting_customer','resolved']},
+ non_cs:{title:'Non-customer email',path:'/email-other/',intro:'Business mail from people that isn’t customer service: retailers, suppliers, partners, purchase orders, job applications and legal notices. Each one is forwarded automatically to the colleague it’s addressed to, or to Mich if it isn’t addressed to anyone. Eggsy never drafts or sends replies here. Only mail still waiting for someone is here. Open each one and either “✋ I’ll handle it” (it moves to Resolved with your name on it) or “🗑 Dismiss (junk)” (it moves to Junk). If the sender writes again, it comes back here. Use “Move to customer service” if a customer ended up here by mistake.',empty:'No non-customer email. 🎉',statuses:['open','awaiting_approval','awaiting_customer','resolved']},
  junk:{title:'Junk',path:'/junk/',intro:'Spam, sales pitches, phishing and platform notifications: anything that isn’t a customer needing help. Eggsy never drafts or sends replies here. Use “Not junk” to move a ticket back to the Inbox.',empty:'No junk. 🎉',statuses:['ignored']}};
 const MODE=/^\/waiting\//.test(location.pathname)?'waiting':/^\/resolved\//.test(location.pathname)?'resolved':/^\/junk\//.test(location.pathname)?'junk':/^\/email-other\//.test(location.pathname)?'non_cs':'inbox';
 const bucketOf=c=>{const x=stMap[c.id];if(x)return x.bucket;return c.status==='ignored'?'junk':c.mail_kind==='non_cs'?'non_cs':c.status==='resolved'?'resolved':c.status==='awaiting_customer'?'waiting':'inbox'};
@@ -2392,7 +2392,9 @@ function visible(){const q=$('q').value.trim().toLowerCase();
  if(grp==='amazon'&&MODE==='inbox'&&scope==='needs')v.sort((a,b)=>(stamp(a)??1e15)-(stamp(b)??1e15));
  else v.sort((a,b)=>(stamp(b)??0)-(stamp(a)??0));
  return v}
+function whoShort(e){e=String(e||'');if(!e.includes('@'))return e;const n=e.split('@')[0].split(/[._]/)[0];return n.charAt(0).toUpperCase()+n.slice(1)}
 function rowMarks(c){const marks=[];
+ if(MODE!=='non_cs'&&c.mail_kind==='non_cs'&&c.handled_at)marks.push({text:'Non-customer · ✋ '+whoShort(c.handled_by),hot:false,title:'Non-customer email, handled by '+c.handled_by});
  if(c.flag)marks.push({text:'Needs attention',hot:true,title:c.flag});
  if(qmap[c.id]==='failed')marks.push({text:'Reply failed',hot:true,title:'The last reply did not send'});
  const at=customerAt(c);
@@ -2587,7 +2589,18 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  const top=el('div','topacts');
  marketingControls(c,top);
  if(bucketOf(c)==='inbox'){const ub=el('button','btn ghost','Mark unread');ub.type='button';ub.onclick=()=>{markRead(c.id,'1970-01-01T00:00:00Z');sel=null;document.body.classList.remove('showthread');$('thread').innerHTML='';$('thread').append(el('div','empty','Marked as unread.'));drawChips();drawList()};top.append(ub)}
- const done=el('button','btn','Done');done.type='button';done.onclick=()=>closeTicket(c,'done');top.append(done);
+ const isNonCs=bucketOf(c)==='non_cs'||c.mail_kind==='non_cs';
+ // Non-customer email: Dismiss (junk) or I'll handle it, instead of Done.
+ if(isNonCs&&c.status!=='ignored'){const tri=async(action,btn)=>{btn.disabled=true;const {error}=await sb.rpc('cx_triage_non_cs',{p_conversation:c.id,p_action:action});
+   if(error){alert('Could not update: '+error.message);btn.disabled=false;return}
+   const me=(await sb.auth.getUser()).data.user;const email=me&&me.email?me.email.toLowerCase():'';
+   if(action==='dismiss'){c.status='ignored';c.handled_by=null;c.handled_at=null}else if(action==='handle'){c.handled_by=email;c.handled_at=new Date().toISOString();c.status='resolved'}else{c.handled_by=null;c.handled_at=null;c.status='open'}
+   await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false)};
+  if(c.handled_at){const lab=el('span','tag','✋ '+whoShort(c.handled_by)+' is handling this');lab.title=c.handled_by+' · '+fmt(c.handled_at)+' UK';lab.style.alignSelf='center';top.append(lab);
+   const ub=el('button','btn ghost','Undo');ub.type='button';ub.title='Put it back on the Non-customer email page';ub.onclick=()=>tri('undo',ub);top.append(ub)}
+  else{const hb=el('button','btn','✋ I’ll handle it');hb.type='button';hb.title='Say you’re dealing with this. It moves to Resolved with your name on it.';hb.onclick=()=>tri('handle',hb);top.append(hb)}
+  const db=el('button','btn ghost','🗑 Dismiss (junk)');db.type='button';db.title='Not worth anyone’s time: move it to Junk';db.onclick=()=>tri('dismiss',db);top.append(db)}
+ else{const done=el('button','btn','Done');done.type='button';done.onclick=()=>closeTicket(c,'done');top.append(done)}
  if(String(c.origin).startsWith('amazon')){const nr=el('button','btn ghost','No response needed');nr.type='button';nr.onclick=()=>closeTicket(c,'none');top.append(nr)}
  const notesBtn=el('button','btn ghost','Eggsy notes');notesBtn.type='button';top.append(notesBtn);
  const junk=el('button','btn ghost',c.status==='ignored'?'Not junk':'Junk');junk.type='button';
@@ -2595,7 +2608,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
   const {error}=await sb.from('conversations').update({status:to,status_changed_at:new Date().toISOString()}).eq('id',c.id);
   if(error){alert('Could not update: '+error.message);junk.disabled=false;return}
   c.status=to;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false)};
- top.append(junk);
+ if(!(isNonCs&&c.status!=='ignored'))top.append(junk);
  // Customer service vs non-customer email. Non-customer email is never drafted or replied to by Eggsy.
  {const isNon=bucketOf(c)==='non_cs'||c.mail_kind==='non_cs';const mk=el('button','btn ghost',isNon?'Move to customer service':'Not customer service');mk.type='button';
   mk.title=isNon?'A customer ended up here by mistake: move it back to the Inbox so Eggsy can draft a reply':'Business mail, not a customer: move it to Non-customer email. Eggsy stops drafting and cancels any queued reply. It is not forwarded automatically from here.';
