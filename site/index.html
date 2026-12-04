@@ -86,7 +86,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:24px}
  EggsyAuth.button(document.getElementById('gsign'),sb,setMsg,'/inbox/');
  var staff=false,qTimer=null,qSeq=0;
  var ORIGINS={email_hey:'hey@ email',shopify_form:'Shopify form',wix_mmc_form:'MMC Wix form',tiktok_uk:'TikTok UK',tiktok_eu:'TikTok EU',tiktok_us:'TikTok US',amazon_uk:'Amazon UK',amazon_us:'Amazon US',amazon_de:'Amazon DE',amazon_fr:'Amazon FR',amazon_it:'Amazon IT',amazon_es:'Amazon ES',amazon_nl:'Amazon NL',amazon_se:'Amazon SE',amazon_pl:'Amazon PL',amazon_be:'Amazon BE',amazon_other:'Amazon',walmart:'Walmart',facebook:'Facebook',instagram:'Instagram'};
- var FOLDERS={inbox:['Inbox','/inbox/'],waiting:['Waiting','/waiting/'],resolved:['Resolved','/resolved/'],junk:['Junk','/junk/']};
+ var FOLDERS={inbox:['Inbox','/inbox/'],waiting:['Waiting','/waiting/'],resolved:['Resolved','/resolved/'],non_cs:['Non-customer email','/email-other/'],junk:['Junk','/junk/']};
  function groupOf(o){if(!o)return 'other';if(o==='email_hey')return 'email';if(o==='shopify_form'||o==='wix_mmc_form')return 'forms';if(o.indexOf('amazon')===0)return 'amazon';if(o.indexOf('tiktok')===0)return 'tiktok';if(o==='walmart')return 'walmart';if(o==='facebook'||o==='instagram')return 'meta';return 'other'}
  function fmt(d){if(!d)return '';var x=new Date(d),o={timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'};if(x.getFullYear()!==new Date().getFullYear())o.year='numeric';return x.toLocaleString('en-GB',o)}
  function el(tag,cls,text){var n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
