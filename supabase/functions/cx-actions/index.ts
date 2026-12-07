@@ -644,9 +644,12 @@ async function previewOrCreateReplacement(body: Record<string, unknown>, staff: 
     reason ? `reason: ${reason}` : "",
     `created by ${staff.email}`,
   ].filter(Boolean).join(" · ");
+  // Normal product line (keeps the SKU the 3PL picks by) with its price overridden to 0, not a 100% discount,
+  // so the replacement doesn't inflate gross sales or discounts in Shopify reporting (Harry, agreed by Hatty 7 Dec 2026).
   const lineItems = items.map((it) => ({
     variantId: it.variantId,
     quantity: it.quantity || 1,
+    priceOverride: { amount: "0.00", currencyCode: "GBP" },
   }));
   const draftInput = {
     note,
@@ -657,7 +660,6 @@ async function previewOrCreateReplacement(body: Record<string, unknown>, staff: 
     billingAddress: address,
     lineItems,
     shippingLine: { title: "Replacement — no charge", price: "0.00" },
-    appliedDiscount: { title: "CX replacement", description: "Free replacement from Eggsy CX", value: 100.0, valueType: "PERCENTAGE" },
   };
   const payload = { shop: SHOP, tags, note, address, items, reason, retail_value: retail, source_origin: conv.origin, source_order: conv.order_number };
 
@@ -688,6 +690,11 @@ async function previewOrCreateReplacement(body: Record<string, unknown>, staff: 
   const draftErrs = created.data.draftOrderCreate?.userErrors || [];
   if (draftErrs.length) return json({ ok: false, error: draftErrs.map((e: { message: string }) => e.message).join("; ") }, 400);
   const draft = created.data.draftOrderCreate.draftOrder;
+  // Safety: never complete a replacement that isn't free. If the price override didn't take, delete the draft.
+  if (parseFloat(draft.totalPrice || "0") !== 0) {
+    await shopify(DRAFT_DELETE, { id: draft.id });
+    return json({ ok: false, error: `Shopify priced the replacement at ${draft.totalPrice} ${draft.presentmentCurrencyCode || ""}, not 0, so it was not created. Nothing was ordered.` }, 400);
+  }
   const completed = await shopify(DRAFT_COMPLETE, { id: draft.id });
   if (!completed.ok) {
     await shopify(DRAFT_DELETE, { id: draft.id });
