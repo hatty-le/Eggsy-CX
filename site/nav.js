@@ -2,19 +2,19 @@
    <script src="/nav.js"></script> as the first thing inside <body> on the new page. */
 (function(){
 var PAGES=[
- {href:'/',label:'Home',icon:'🏠'},
- {href:'/metrics/',label:'Overview',icon:'📊'},
- {href:'/inbox/',label:'Inbox',icon:'💬',count:'inbox'},
- {href:'/waiting/',label:'Waiting',icon:'⏳',count:'waiting'},
- {href:'/missed/',label:'Missed',icon:'⏰',count:'missed'},
- {href:'/resolved/',label:'Resolved',icon:'✅',count:'resolved'},
- {href:'/email-other/',label:'Non-customer email',icon:'📨',count:'non_cs'},
- {href:'/junk/',label:'Junk',icon:'🗑️',count:'junk'},
- {href:'/actions/',label:'Actions',icon:'📌',count:'actions'},
- {href:'/rrr/',label:'RRR',icon:'💷'},
- {href:'/knowledge/',label:'Knowledge',icon:'📚'},
- {href:'/queue/',label:'Send queue',icon:'📮',count:'queue'},
- {href:'/sent/',label:'Sent log',icon:'📤'}
+ {href:'/',label:'Home',icon:'🏠',group:'Dashboard'},
+ {href:'/metrics/',label:'Overview',icon:'📊',group:'Dashboard'},
+ {href:'/inbox/',label:'Inbox',icon:'💬',count:'inbox',group:'Customer tickets'},
+ {href:'/waiting/',label:'Waiting',icon:'⏳',count:'waiting',group:'Customer tickets'},
+ {href:'/missed/',label:'Missed',icon:'⏰',count:'missed',group:'Customer tickets'},
+ {href:'/resolved/',label:'Resolved',icon:'✅',count:'resolved',group:'Customer tickets'},
+ {href:'/email-other/',label:'Non-customer email',icon:'📨',count:'non_cs',group:'Other mail'},
+ {href:'/junk/',label:'Junk',icon:'🗑️',count:'junk',group:'Other mail'},
+ {href:'/actions/',label:'Actions',icon:'📌',count:'actions',group:'Follow-up and sending'},
+ {href:'/rrr/',label:'RRR',icon:'💷',group:'Follow-up and sending'},
+ {href:'/queue/',label:'Send queue',icon:'📮',count:'queue',group:'Follow-up and sending'},
+ {href:'/sent/',label:'Sent log',icon:'📤',group:'Follow-up and sending'},
+ {href:'/knowledge/',label:'Knowledge base',icon:'📚',group:'Reference'}
 ];
 var css=''+
 ':root{--nav-w:220px}'+
@@ -22,8 +22,10 @@ var css=''+
 '.enav-brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;color:#fff;text-decoration:none;padding:4px 10px 20px}'+
 '.enav-egg{width:24px;height:30px;background:#fff;border-radius:50%/60% 60% 40% 40%;position:relative;flex:none}'+
 '.enav-egg:after{content:"";position:absolute;width:11px;height:11px;background:#FFC83D;border-radius:50%;left:6.5px;top:13px}'+
-'.enav-links{display:flex;flex-direction:column;gap:4px;flex:1;overflow-y:auto}'+
-'.enav-links a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;color:#e9e6f2;text-decoration:none;font-size:15px;font-weight:600}'+
+'.enav-links{display:flex;flex-direction:column;gap:2px;flex:1;overflow-y:auto}'+
+'.enav-links a{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:12px;color:#e9e6f2;text-decoration:none;font-size:15px;font-weight:600}'+
+'.enav-group{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8f8aa3;padding:12px 12px 2px}'+
+'.enav-group:first-child{padding-top:0}'+
 '.enav-links a:hover{background:rgba(255,255,255,.08)}'+
 '.enav-links a.on{background:#FFC83D;color:#1d1b26}'+
 '.enav-n{margin-left:auto;min-width:24px;text-align:center;font-size:12px;font-weight:700;border-radius:999px;padding:1px 7px;background:rgba(255,255,255,.14);color:#fff}'+
@@ -51,7 +53,8 @@ var nav=document.createElement('nav');nav.className='enav';nav.setAttribute('ari
 var brand=document.createElement('a');brand.className='enav-brand';brand.href='/';brand.innerHTML='<span class="enav-egg"></span>Eggsy CX';nav.appendChild(brand);
 var links=document.createElement('div');links.className='enav-links';
 var badges={};
-PAGES.forEach(function(p){var a=document.createElement('a');a.href=p.href;a.textContent=p.icon+'  '+p.label;if(cur===p){a.className='on';a.setAttribute('aria-current','page')}
+var lastGroup=null;
+PAGES.forEach(function(p){if(p.group&&p.group!==lastGroup){var g=document.createElement('div');g.className='enav-group';g.textContent=p.group;links.appendChild(g);lastGroup=p.group}var a=document.createElement('a');a.href=p.href;a.textContent=p.icon+'  '+p.label;if(cur===p){a.className='on';a.setAttribute('aria-current','page')}
  if(p.count){var n=document.createElement('span');n.className='enav-n';n.setAttribute('aria-label',p.label+' conversations');badges[p.count]=n;a.appendChild(n)}
  links.appendChild(a)});
 nav.appendChild(links);
