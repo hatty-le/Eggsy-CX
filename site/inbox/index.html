@@ -936,7 +936,7 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
    if(!s||!s.canQueue){phCheck();stm.style.color='#b3261e';stm.textContent=translationBlock()||'The translation is not ready. Nothing was sent.';return}
    if(invoiceHeld(body)||invoiceHeld(s.foreign)){phCheck();stm.style.color='#b3261e';stm.textContent=INV_MSG;return}
    sendBody=s.foreign;sendEn=s.english;sendLang=custLang;
-   if(!confirm('This is what will be sent, in '+langName(custLang)+':\n\n'+sendBody+'\n\nYour English:\n'+sendEn+'\n\nSend it?')){phCheck();return}
+   // No "Send it?" pop-up for translated replies (Hatty, 10 Dec 2026): the translation is shown above Send.
    go.disabled=true;stm.style.color='';stm.textContent='Saving the translation…';
    const stored=await storePair(sendEn,sendBody);
    const now=snap();
