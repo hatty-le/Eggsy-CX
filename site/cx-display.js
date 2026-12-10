@@ -764,7 +764,7 @@
     if (opts.requested) {
       return {
         state: 'needed',
-        title: 'Invoice needed: press Invoice to create it. The reply stays held until it exists.',
+        title: 'Invoice requested. Press Invoice to create it. Sending this reply is not held.',
         uploadTarget: '',
         showPlatformUpload: false,
         showAttachedButton: false

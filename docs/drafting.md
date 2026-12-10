@@ -54,7 +54,7 @@ select public.cx_save_draft(
 );
 ```
 
-`cx_invoice_claim` matches that wording in English, French, German, Spanish, Italian and Dutch. Until a non-superseded invoice row exists, `cx_queue_ready_draft` returns `invoice_not_ready` and a manual send raises `Attach the invoice first: generate it on this ticket (Invoice button), then send.` The same hold is what `cx_draft_note_split_report` and `cx_greenlit_dry_run` show, through `cx_auto_send_preview`.
+`cx_invoice_claim` matches that wording in English, French, German, Spanish, Italian and Dutch. Until a non-superseded invoice row exists, `cx_queue_ready_draft` returns `invoice_not_ready` and does not auto-queue. A person pressing Send is not refused for a missing invoice. The same automatic hold is what `cx_draft_note_split_report` and `cx_greenlit_dry_run` show, through `cx_auto_send_preview`.
 
 Eggsy creates the PDF with the `cx-invoice` function (`action: create`). For Amazon, Eggsy then uploads that same PDF on the order page in the browser (Manage Orders, open the order, Upload invoice). A message on its own does not count for Amazon Business. Email replies from hey@, including Amazon marketplaces that use the relay address, attach the PDF when Send is pressed.
 

@@ -810,8 +810,8 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
  const mok=el('button','btn ghost','Use this text as the reply');mok.type='button';mok.hidden=true;
  trBox.append(flab,fbody,mta,mok,fstate);if(!custLang)trBox.hidden=true;
  let manualTr=false,manualWhy='';
- const MANUAL_NC='Automatic translation unavailable. Write or paste the '+(custLang?langName(custLang):'')+' reply yourself in the box above. It is sent exactly as you write it.';
- const MANUAL_FAIL='Automatic translation failed. Write or paste the '+(custLang?langName(custLang):'')+' reply yourself in the box above. It is sent exactly as you write it.';
+ const MANUAL_NC='Automatic translation isn’t switched on yet (it needs the DeepL key). Write or paste the '+(custLang?langName(custLang):'')+' reply in the box above, or press Send to send the English you wrote.';
+ const MANUAL_FAIL='Automatic translation failed. Write or paste the '+(custLang?langName(custLang):'')+' reply in the box above, or press Send to send the English you wrote.';
  let trTimer=null,markTimer=null,trGen=0,markedStale=false;
  const snap=()=>draftTx?draftTx.snapshot():null;
  function renderForeign(){if(!custLang)return;const s=snap();trBox.classList.toggle('stale',s.status!=='current');
@@ -827,10 +827,10 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
   else if(s.status==='empty')fstate.textContent=s.foreign?'This is not a translation of the English box yet.':'';
   else fstate.textContent='Out of date.';}
  function translationBlock(){if(!custLang)return '';const s=snap();if(!s||s.status==='empty'||s.status==='current')return '';
-  if(s.status==='translating')return 'Translating into '+langName(custLang)+'… The reply can’t be sent until that finishes.';
-  if(manualTr)return (manualWhy||MANUAL_NC)+(mta.value.trim()&&s.status!=='current'?' Check it matches the English, then press “Use this text as the reply”.':'');
-  if(s.status==='error')return s.error||'Could not translate. Nothing can be sent until the translation succeeds.';
-  return 'Out of date. The '+langName(custLang)+' reply is not the translation of this English yet, so it can’t be sent.';}
+  if(s.status==='translating')return 'Translating into '+langName(custLang)+'… Send uses the English you wrote until that finishes.';
+  if(manualTr)return manualWhy||MANUAL_NC;
+  if(s.status==='error')return (s.error||'Could not translate.')+' Send uses the English you wrote, or the text in the '+langName(custLang)+' box.';
+  return 'The '+langName(custLang)+' preview is behind this English. Send uses the English you wrote until it catches up.';}
  function saveLocal(){const st=lsGet(c.id);const same=cur&&sug&&ta.value===(custLang?(sug.body_en||''):(sug.body||''));const blank=!custLang&&!cur&&ta.value===SIGNOFF;
   if(same||blank){delete st.text;delete st.foreign;delete st.foreignFor}else{st.text=ta.value;st.draftId=cur||st.draftId||null;if(custLang){const s=snap();st.foreign=s.foreign||'';st.foreignFor=s.foreignFor||''}}lsSet(c.id,st)}
  function missingRpc(error){const msg=error&&(error.message||'')||'';return !!(error&&(error.code==='PGRST202'||/cx_(store_draft_translation|mark_draft_english)|schema cache/i.test(msg)))}
@@ -843,9 +843,9 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
   try{const {data:{session}}=await sb.auth.getSession();
    const r=await fetch(SUPABASE_URL+'/functions/v1/translate-message',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(session&&session.access_token),apikey:SUPABASE_KEY},body:JSON.stringify({text:text,target:custLang})});
    const j=await r.json();if(gen!==trGen||!w.isConnected)return;
-   if(!j||!j.ok||!j.text)failed=j&&j.error==='not_configured'?'Translation isn’t switched on yet (it needs the DeepL key in Supabase). Nothing can be sent until it is.':'Could not translate. Nothing can be sent until the translation succeeds.';
+   if(!j||!j.ok||!j.text)failed=j&&j.error==='not_configured'?MANUAL_NC:MANUAL_FAIL;
    else if(draftTx.accept(requested,j.text)){const s=snap();saveLocal();await storePair(s.english,s.foreign)}}
-  catch(e){failed='Could not translate. Nothing can be sent until the translation succeeds.'}
+  catch(e){failed=MANUAL_FAIL}
   if(gen!==trGen||!w.isConnected)return;if(failed){manualTr=true;manualWhy=/isn’t switched on/.test(failed)?MANUAL_NC:MANUAL_FAIL;draftTx.fail(requested,manualWhy)}renderForeign();phCheck()}
  function useManual(){if(!manualTr||!draftTx)return;const s=snap();const v=mta.value;
   if(!v.trim()){draftTx.fail(s.english,manualWhy||MANUAL_NC)}else if(draftTx.acceptManual)draftTx.acceptManual(s.english,v);else draftTx.accept(s.english,v);
@@ -902,21 +902,21 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
   const st=lsGet(c.id);delete st.text;delete st.foreign;delete st.foreignFor;if(cur){st.dismissed=[...(st.dismissed||[]),cur].slice(-20)}st.draftId=null;lsSet(c.id,st);
   cur=null;delete ta.dataset.gapbase;ta.value=SIGNOFF;if(draftTx){clearTimeout(trTimer);clearTimeout(markTimer);trGen++;draftTx.setEnglish(SIGNOFF);renderForeign();markDraftEnglish('')}setLabel();ta.focus();ta.setSelectionRange(0,0);phCheck()};
  const stm=el('span','msg');bar.append(go,clr,stm);w.append(bar);
- // Placeholder guard: never send while [ ... ] items remain (the database refuses them too).
- // A promised replacement, refund or return does not block Send.
- // On a foreign-language ticket the English box is the only editor. Send stays off while its translation is behind.
- const PH_MSG='Notes in [brackets] stay in Eggsy notes. Take them out before sending.';
- const GAP_MSG='This reply still has gaps. The notes are under Eggsy notes. Edit the reply before sending.';
- const INV_MSG='Attach the invoice first: generate it on this ticket (Invoice button), then send.';
+ // Hatty, 10 Dec 2026: a person pressing Send is not held for brackets, gap notes,
+ // a missing invoice, or a translation that is still catching up. Those stay as notes.
+ // Send stays off only when an email ticket has no customer address.
+ const PH_MSG='Notes in [brackets] are left out of what is sent. Send is not held.';
+ const GAP_MSG='This draft still has gap notes. They are left out of what is sent. Send is not held.';
+ const INV_MSG='No invoice is on this ticket yet. Send is not held.';
  function invoiceHeld(text){return !!(window.EggsyDisplay&&EggsyDisplay.invoiceClaim(text)&&!(atts||[]).some(a=>a.kind==='invoice'))}
  function phCheck(){const has=PH_RE.test(ta.value);const gap=!!(ta.dataset.gapbase&&ta.value.trim()===ta.dataset.gapbase.trim());
   const sendText=custLang&&snap()&&snap().canQueue?snap().foreign:ta.value;const inv=invoiceHeld(ta.value)||invoiceHeld(sendText);const tr=translationBlock();
-  go.disabled=blocked||has||gap||inv||!!tr;go.title=has?PH_MSG:(gap?GAP_MSG:(inv?INV_MSG:(tr||'')));
-  if(has){stm.style.color='#b3261e';stm.textContent=PH_MSG+' ('+(ta.value.match(PH_RE_G)||[]).length+' left)'}
-  else if(gap){stm.style.color='#b3261e';stm.textContent=GAP_MSG}
-  else if(inv){stm.style.color='#b3261e';stm.textContent=INV_MSG}
-  else if(tr){stm.style.color=snap()&&snap().status==='error'&&!manualTr?'#b3261e':'#7a5b00';stm.textContent=tr}
-  else if(stm.textContent.indexOf(PH_MSG)===0||stm.textContent===GAP_MSG||stm.textContent===INV_MSG||stm.textContent.indexOf('Translating')===0||stm.textContent.indexOf('Out of date')===0||stm.textContent.indexOf('Could not translate')===0||stm.textContent.indexOf('Translation')===0||stm.textContent.indexOf('Automatic translation')===0){stm.textContent='';stm.style.color=''}
+  go.disabled=blocked;go.title=blocked?'There is no customer email address on this conversation.':'';
+  if(has){stm.style.color='#7a5b00';stm.textContent=PH_MSG}
+  else if(gap){stm.style.color='#7a5b00';stm.textContent=GAP_MSG}
+  else if(inv){stm.style.color='#7a5b00';stm.textContent=INV_MSG}
+  else if(tr){stm.style.color='#7a5b00';stm.textContent=tr}
+  else if(stm.textContent===PH_MSG||stm.textContent===GAP_MSG||stm.textContent===INV_MSG||stm.textContent.indexOf('Translating')===0||stm.textContent.indexOf('The ')===0||stm.textContent.indexOf('Could not translate')===0||stm.textContent.indexOf('Automatic translation')===0){stm.textContent='';stm.style.color=''}
   if(typeof syncReplacementButton==='function') syncReplacementButton();}
  reqc.onchange=phCheck;
  if(custLang&&snap().status==='stale')onEnglishChange();
@@ -930,24 +930,25 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
   const cleaned=window.EggsyDisplay?EggsyDisplay.splitDraft(rawBody):{text:rawBody,notes:[]};
   const body=(cleaned.text||'').trim();
   if(!body||body===SIGNOFF.trim()){stm.textContent='Write a reply first.';stm.style.color='#b3261e';return}
-  if(cleaned.notes.length||PH_RE.test(body)){phCheck();stm.style.color='#b3261e';stm.textContent=PH_MSG;return}
-  let sendBody=body,sendEn=null,sendLang=null;
+  let sendBody=body,sendEn=null,sendLang=null,sendNote='Sending to Eggsy…';
+  go.disabled=true;stm.style.color='';
   if(custLang){const s=snap();
-   if(!s||!s.canQueue){phCheck();stm.style.color='#b3261e';stm.textContent=translationBlock()||'The translation is not ready. Nothing was sent.';return}
-   if(invoiceHeld(body)||invoiceHeld(s.foreign)){phCheck();stm.style.color='#b3261e';stm.textContent=INV_MSG;return}
-   sendBody=s.foreign;sendEn=s.english;sendLang=custLang;
-   // No "Send it?" pop-up for translated replies (Hatty, 10 Dec 2026): the translation is shown above Send.
-   go.disabled=true;stm.style.color='';stm.textContent='Saving the translation…';
-   const stored=await storePair(sendEn,sendBody);
-   const now=snap();
-   if(!stored.ok||!now||!now.canQueue||now.foreign!==sendBody||now.english!==sendEn){go.disabled=false;stm.style.color='#b3261e';stm.textContent=stored.moved?'The English changed. Wait for the new translation. Nothing was sent.':('Could not store the translation. Nothing was sent.'+(stored.error?': '+stored.error:''));if(stored.moved)onEnglishChange();phCheck();return}}
-  else{if(invoiceHeld(body)){phCheck();stm.style.color='#b3261e';stm.textContent=INV_MSG;return}
-   // No "Send this reply?" pop-up (Hatty, 10 Dec 2026): Send sends.
-   }
-  go.disabled=true;stm.style.color='';stm.textContent='Sending to Eggsy…';
-  if(invoiceHeld(sendBody)){go.disabled=false;stm.style.color='#b3261e';stm.textContent=INV_MSG;phCheck();return}
+   if(s&&s.canQueue){sendBody=s.foreign;sendEn=s.english;sendLang=custLang;
+    await storePair(sendEn,sendBody);
+    const now=snap();
+    if(!now||!now.canQueue||now.english!==sendEn){
+     if(now&&now.canQueue){sendBody=now.foreign;sendEn=now.english;sendLang=custLang;}
+     else{const latest=window.EggsyDisplay?EggsyDisplay.splitDraft(ta.value.trim()):{text:ta.value.trim()};
+      const en=(latest.text||'').trim();
+      if(!en||en===SIGNOFF.trim()){go.disabled=blocked;phCheck();stm.style.color='#b3261e';stm.textContent='Write a reply first.';return}
+      sendBody=en;sendEn=en;sendLang=null;sendNote='Sending the English you wrote…';}}}
+   else if(manualTr&&mta.value.trim()){sendBody=mta.value.trim();sendEn=body;sendLang=custLang;}
+   else{sendEn=body;sendLang=null;sendNote='Sending the English you wrote…';}}
+  if(sendLang&&window.EggsyDisplay){const ft=(EggsyDisplay.splitDraft(sendBody).text||'').trim();
+   if(ft)sendBody=ft;else{sendBody=body;sendEn=body;sendLang=null;sendNote='Sending the English you wrote…';}}
+  stm.textContent=sendNote;
   const {error}=await sb.from('reply_queue').insert(Object.assign({conversation_id:c.id,body:sendBody,requires_action:!!reqc.checked},sendLang?{body_en:sendEn,language:sendLang}:{}));
-  if(error){go.disabled=false;stm.style.color='#b3261e';stm.textContent='Could not send: '+(/Fill in the \[ \]/.test(error.message)?PH_MSG:/Attach the invoice first/.test(error.message)?INV_MSG:/translation_pending/.test(error.message)?'The translation is out of date. Nothing was sent.':/promises a /.test(error.message)?error.message:error.message);phCheck();return}
+  if(error){go.disabled=false;phCheck();stm.style.color='#b3261e';stm.textContent='Could not send: '+error.message;return}
   const st=lsGet(c.id);delete st.text;delete st.foreign;delete st.foreignFor;if(cur)st.dismissed=[...(st.dismissed||[]),cur].slice(-20);st.draftId=null;lsSet(c.id,st);
   ta.value='';await refreshAfterQueue(c.id);if(ch.instant)watchSend(c.id)};
  if(ch.instant)w.append(el('div','hint','When you press Send, the reply goes straight away by email from hey@luckyegg.co. This page shows “Sent by email ✓” when it has gone, or “Failed” with the reason. If Amazon bounces it, the ticket is flagged “Needs attention” within a few minutes. If the reply promises a replacement, refund or return, a pending action is added to the ticket automatically.'));

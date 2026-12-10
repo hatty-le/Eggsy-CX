@@ -19,7 +19,7 @@ Save the draft with `public.cx_save_draft`. Pass `p_reply_type` as `invoice_requ
 
 Do not use square brackets. Brackets are only for a real gap.
 
-The reply stays held (`invoice_not_ready`) until an invoice PDF is stored on the ticket. A manual send is refused with: Attach the invoice first: generate it on this ticket (Invoice button), then send.
+Automatic queue still waits (`invoice_not_ready`) until an invoice PDF is stored on the ticket when the reply says the invoice is attached. A person pressing Send is not held and is not refused for a missing invoice.
 
 Eggsy creates the PDF with the `cx-invoice` function. For Amazon, Eggsy uploads that PDF on the order page in the browser (Manage Orders, the order, Upload invoice). Sending the file only in Buyer-Seller Messages does not count for Amazon Business.
 

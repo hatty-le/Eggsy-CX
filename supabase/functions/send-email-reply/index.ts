@@ -2,7 +2,7 @@
 // and checks hey@ for delivery-failure emails. Called only by the database (pg_net), authenticated by a
 // shared secret kept in Supabase Vault. Never logs email bodies or secrets.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { buildMime, gmailRaw, invoiceClaim, type MimeAttachment } from "./mime.ts";
+import { buildMime, gmailRaw, humanQueuedReply, invoiceClaim, type MimeAttachment } from "./mime.ts";
 
 const SB = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const FROM = "hey@luckyegg.co";
@@ -133,7 +133,10 @@ async function sendOne(id: string) {
   if (!conv) return { id, result: "skipped (conversation missing)" };
   const test = (conv.order_number || "").startsWith(TEST_PREFIX);
 
-  const problem = contentProblem(r.body || "", conv.origin);
+  // Hatty, 10 Dec 2026: a person who pressed Send is not refused for placeholders,
+  // marketplace wording, or an invoice that has not been created. Automatic rows still are.
+  const person = humanQueuedReply(r.auto_sent, r.queued_by);
+  const problem = person ? null : contentProblem(r.body || "", conv.origin);
   if (problem) {
     await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: " + problem + ". Edit and send again." }).eq("id", id).eq("status", "queued");
     return { id, result: "refused (content)" };
@@ -141,7 +144,7 @@ async function sendOne(id: string) {
   let files: { id: string; storage_path: string; filename: string; mime_type: string; kind: string }[] = [];
   let fileErr = false;
   try { files = await pendingFiles(r.conversation_id); } catch { fileErr = true; }
-  if (invoiceClaim(r.body || "") && (fileErr || !files.some((f) => f.kind === "invoice"))) {
+  if (!person && invoiceClaim(r.body || "") && (fileErr || !files.some((f) => f.kind === "invoice"))) {
     const send_error = fileErr
       ? "Not sent: the invoice file could not be loaded. Try again."
       : "Not sent: it says the invoice is attached but no invoice is on the ticket. Generate it, then send again.";

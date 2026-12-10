@@ -119,6 +119,15 @@ export function buildRaw(
   return gmailRaw(buildMime(to, subject, inReplyTo, refs, body, attachments));
 }
 
+// A row a signed-in person queued. Automatic authors stay under the policy checks.
+// Mirrors public.cx_human_reply_send for the mailer, which has the row and not the JWT.
+export function humanQueuedReply(autoSent: boolean | null | undefined, queuedBy: string | null | undefined): boolean {
+  if (autoSent) return false;
+  const who = String(queuedBy || "").trim().toLowerCase();
+  if (!who || /^(eggsy-auto|eggsy|eggsy-drafts|holding-12h|system|service_role|postgres)(@|$| )/.test(who)) return false;
+  return who.endsWith("@luckyegg.co");
+}
+
 // Same phrases as public.cx_invoice_claim. Either order, within 120 characters.
 export function invoiceClaim(body: string): boolean {
   const b = String(body || "").replace(/\s+/g, " ").trim();
