@@ -26,7 +26,7 @@ select public.cx_save_draft(
 
 On a foreign-language ticket the English text is the draft a person edits. `body` is the customer-language translation of that English, and it is the only text that is queued or sent. `translated_from` is the English `body` was translated from. Changing `body_en` without storing a new translation leaves the draft lagging: `cx_queue_ready_draft` returns `translation_pending` and does not insert the old `body`. A save that supplies `body` and `body_en` together is one pair. The customer-language text has to be the translation of that English.
 
-`cx_save_draft` supersedes the current draft, stores the new one, and logs the follow-ups. The draft insert can auto-send when there are no blocking brackets and every existing safety hold passes: US/EU refund escalation, a reply that already went out, Amazon text that is not plain, flags, junk, a missing photo, a chat that is only an Eggsy summary, and `invoice_not_ready` when the reply says an invoice is attached but the ticket has no invoice PDF yet.
+`cx_save_draft` supersedes the current draft, stores the new one, and logs the follow-ups. The draft insert can auto-send when there are no blocking brackets and every existing safety hold passes: US/EU refund escalation, a reply that already went out, Amazon text that is not plain, flags, junk, a missing photo, and a chat that is only an Eggsy summary. A missing invoice and a non-Shopify refund, replacement or return no longer hold the reply: queueing it adds an action instead.
 
 `missing_actions` on `cx_draft_readiness()` is only an open "Ask Marty" follow-up, or a replacement, refund, or return the reply says is already done and that is not logged. Pending `follow_up` actions are not in that list.
 
@@ -54,7 +54,7 @@ select public.cx_save_draft(
 );
 ```
 
-`cx_invoice_claim` matches that wording in English, French, German, Spanish, Italian and Dutch. Until a non-superseded invoice row exists, `cx_queue_ready_draft` returns `invoice_not_ready` and a manual send raises `Attach the invoice first: generate it on this ticket (Invoice button), then send.` The same hold is what `cx_draft_note_split_report` and `cx_greenlit_dry_run` show, through `cx_auto_send_preview`.
+`cx_invoice_claim` matches that wording in English, French, German, Spanish, Italian and Dutch. A reply that says the invoice is attached is sent even when the ticket has no PDF yet, by a person or by eggsy-auto. Queueing it adds a pending follow-up action (`type = follow_up`, `details.kind = invoice`) unless the ticket already has an open invoice follow-up. Creating the PDF marks that follow-up done. Bracket notes, held drafts, spare-part holds and the other send guards are unchanged.
 
 Eggsy creates the PDF with the `cx-invoice` function (`action: create`). For Amazon, Eggsy then uploads that same PDF on the order page in the browser (Manage Orders, open the order, Upload invoice). A message on its own does not count for Amazon Business. Email replies from hey@, including Amazon marketplaces that use the relay address, attach the PDF when Send is pressed.
 
@@ -94,7 +94,7 @@ That read is the dry run for drafts already in the Inbox. It does not change a d
 select * from public.cx_draft_note_split_report();
 ```
 
-`would_auto_send` is true when removing the follow-up and context notes would leave a draft that `cx_queue_ready_draft` would queue. `hold` is the reason when it would not (`not_ready`, `invoice_not_ready`, `us_eu_refund_escalate`, `already_replied`, `amazon_not_plain:…`, `no_send_path`, `flagged`, and the other existing holds).
+`would_auto_send` is true when removing the follow-up and context notes would leave a draft that `cx_queue_ready_draft` would queue. `hold` is the reason when it would not (`not_ready`, `us_eu_refund_escalate`, `already_replied`, `amazon_not_plain:…`, `no_send_path`, `flagged`, and the other existing holds). A missing invoice and the non-Shopify RRR pause are not holds.
 
 The latest run is in `docs/draft-note-split-dry-run.md` and `docs/draft-note-split-dry-run.csv`.
 
