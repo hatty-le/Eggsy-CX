@@ -6,6 +6,7 @@ var PAGES=[
  {href:'/metrics/',label:'Overview',icon:'📊'},
  {href:'/inbox/',label:'Inbox',icon:'💬',count:'inbox'},
  {href:'/waiting/',label:'Waiting',icon:'⏳',count:'waiting'},
+ {href:'/missed/',label:'Missed',icon:'⏰',count:'missed'},
  {href:'/resolved/',label:'Resolved',icon:'✅',count:'resolved'},
  {href:'/email-other/',label:'Non-customer email',icon:'📨',count:'non_cs'},
  {href:'/junk/',label:'Junk',icon:'🗑️',count:'junk'},

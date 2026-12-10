@@ -296,6 +296,7 @@ details.psumfold div{white-space:pre-wrap;margin-top:6px}
 .actresults button:hover{background:#fffaf0}
 .composer .req{display:flex;align-items:flex-start;gap:8px;font-size:13px;margin-top:8px;color:#3a3746;line-height:1.35}
 .composer .req input{width:auto;margin-top:2px}
+.missbanner{background:#fdecea;border:1px solid #f3c1bb;color:#7a1f14;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:14px;line-height:1.45}
 </style>
 </head>
 <body>
@@ -352,7 +353,7 @@ const SUBS={amazon:[['amazon_uk','UK',1],['amazon_us','US',1],['amazon_de','DE',
  meta:[['instagram','Instagram',1],['facebook','Facebook',1]]};
 const groupOf=o=>(GROUPS.find(g=>g[0]!=='all'&&g[2](o))||['other'])[0];
 const STATUS={open:'Open',awaiting_approval:'Awaiting approval',awaiting_customer:'Awaiting customer',resolved:'Resolved',ignored:'Junk'};
-let convs=[],grp='email',sub='',dft='',scope='needs',draftMap={},msgHits={},readMap={},unreadOnly=false,ME='',lastSync=null,sel=null,qmap={},langMap={},emailCh={},stMap={},previewMap={};
+let convs=[],grp='email',sub='',dft='',scope='needs',draftMap={},msgHits={},readMap={},unreadOnly=false,ME='',lastSync=null,sel=null,qmap={},langMap={},emailCh={},stMap={},previewMap={},missedMap={};
 // One page, three views: /inbox/ (needs a reply from us), /waiting/ (we replied, waiting on the customer), /resolved/.
 // The bucket comes from the cx_conversation_state view in Supabase, so the nav counts and the lists always agree.
 const MODES={inbox:{title:'Inbox',path:'/inbox/',intro:'Conversations that need a reply from us: the customer wrote last and it isn’t resolved. Newest first, like an email inbox.',empty:'Nothing needs a reply right now. 🎉',statuses:['open','awaiting_approval','awaiting_customer']},
@@ -360,8 +361,9 @@ const MODES={inbox:{title:'Inbox',path:'/inbox/',intro:'Conversations that need 
  resolved:{title:'Resolved',path:'/resolved/',intro:'Resolved customer conversations. A new customer message on a resolved conversation moves it back to the Inbox.',empty:'No resolved conversations yet.',statuses:['resolved']},
  non_cs:{title:'Non-customer email',path:'/email-other/',intro:'Business mail from people that isn’t customer service: retailers, suppliers, partners, purchase orders, job applications and legal notices. Each one is forwarded automatically to the colleague it’s addressed to, or to Mich if it isn’t addressed to anyone. Eggsy never drafts or sends replies here. Only mail still waiting for someone is here. Open each one and either “✋ I’ll handle it” (it moves to Resolved with your name on it) or “🗑 Dismiss (junk)” (it moves to Junk). If the sender writes again, it comes back here. Use “Move to customer service” if a customer ended up here by mistake.',empty:'No non-customer email. 🎉',statuses:['open','awaiting_approval','awaiting_customer','resolved']},
  junk:{title:'Junk',path:'/junk/',intro:'Spam, sales pitches, phishing and platform notifications: anything that isn’t a customer needing help. Eggsy never drafts or sends replies here. Use “Not junk” to move a ticket back to the Inbox.',empty:'No junk. 🎉',statuses:['ignored']}};
-const MODE=/^\/waiting\//.test(location.pathname)?'waiting':/^\/resolved\//.test(location.pathname)?'resolved':/^\/junk\//.test(location.pathname)?'junk':/^\/email-other\//.test(location.pathname)?'non_cs':'inbox';
-const bucketOf=c=>{const x=stMap[c.id];if(x)return x.bucket;return c.status==='ignored'?'junk':c.mail_kind==='non_cs'?'non_cs':c.status==='resolved'?'resolved':c.status==='awaiting_customer'?'waiting':'inbox'};
+MODES.missed={title:'Missed',path:'/missed/',intro:'Tickets we never answered and can no longer reply to, because the platform’s reply window has closed (Facebook and Instagram messages after 24 hours, and replies that expired in the Send queue). Read them, then press Done. A new customer message moves the ticket back to the Inbox.',empty:'Nothing missed. 🎉',statuses:['open','awaiting_approval','awaiting_customer']};
+const MODE=/^\/missed\//.test(location.pathname)?'missed':/^\/waiting\//.test(location.pathname)?'waiting':/^\/resolved\//.test(location.pathname)?'resolved':/^\/junk\//.test(location.pathname)?'junk':/^\/email-other\//.test(location.pathname)?'non_cs':'inbox';
+const bucketOf=c=>{const x=stMap[c.id];if(x)return (x.bucket==='inbox'&&missedMap[c.id])?'missed':x.bucket;return c.status==='ignored'?'junk':c.mail_kind==='non_cs'?'non_cs':c.status==='resolved'?'resolved':c.status==='awaiting_customer'?'waiting':'inbox'};
 const inMode=c=>bucketOf(c)===MODE;
 const sinceOf=c=>{const x=stMap[c.id];return (x&&(x.needs_reply_since||x.last_customer_at))||c.last_message_at};
 (function(){const m=MODES[MODE];document.getElementById('ptitle').textContent=m.title;document.getElementById('atitle').textContent=m.title;document.getElementById('pintro').textContent=m.intro;
@@ -372,6 +374,7 @@ async function fetchAll(build,cap){const page=1000,rows=[],stop=cap||20000;
  for(let from=0;rows.length<stop;from+=page){const {data,error}=await build(from,from+page-1);
   if(error)return {data:null,error};const batch=data||[];rows.push(...batch);if(batch.length<page)break}
  return {data:rows,error:null}}
+async function loadMissed(){const {data,error}=await sb.rpc('cx_missed_conversations');if(error){console.warn('missed',error.message);return}const m={};(data||[]).forEach(r=>{m[r.conversation_id]=r});missedMap=m}
 async function loadStates(){
  // One call (cx_states_json) instead of paging the view; falls back to paging if it isn't available.
  const one=await sb.rpc('cx_states_json');
@@ -490,7 +493,7 @@ async function load(){
  $('list').innerHTML='<div class="empty">Loading…</div>';
  const {data,error}=await fetchAll((from,to)=>sb.from('conversations').select('*').order('last_message_at',{ascending:false,nullsFirst:false}).order('id').range(from,to),5000);
  if(error){$('list').innerHTML='';$('list').append(el('div','empty','Could not load: '+error.message));readFilterUrl();await loadChannelAccess();drawLockStrip();drawLockBanner();return}
- convs=data||[];readFilterUrl();await Promise.all([loadQueueSummary(),loadLangs(),loadEmailCh(),loadStates(),loadDrafts(),loadReads(),loadPreviews(),loadChannelAccess(),loadMarketingTo()]);lastSync=new Date().toISOString();drawChips();drawList();startLiveRefresh();
+ convs=data||[];readFilterUrl();await Promise.all([loadQueueSummary(),loadLangs(),loadEmailCh(),loadStates(),loadMissed(),loadDrafts(),loadReads(),loadPreviews(),loadChannelAccess(),loadMarketingTo()]);lastSync=new Date().toISOString();drawChips();drawList();startLiveRefresh();
  await openFromUrl();
 }
 // Deep link: /inbox/?c=<conversation_id>
@@ -520,7 +523,7 @@ function startLiveRefresh(){if(liveTimer)return;liveTimer=setInterval(liveRefres
 async function liveRefresh(){if(document.hidden)return;const since=lastSync;lastSync=new Date().toISOString();
  const {data}=await sb.from('conversations').select('*').gt('updated_at',since).limit(500);
  (data||[]).forEach(c=>{const i=convs.findIndex(x=>x.id===c.id);if(i>=0)convs[i]=c;else convs.push(c)});
- await Promise.all([loadStates(),loadDrafts(),loadQueueSummary(),loadPreviews(),loadChannelAccess()]);EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList()}
+ await Promise.all([loadStates(),loadMissed(),loadDrafts(),loadQueueSummary(),loadPreviews(),loadChannelAccess()]);EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList()}
 async function loadEmailCh(){emailCh={};const {data}=await sb.from('email_send_channels').select('origin,enabled');(data||[]).forEach(r=>{if(r.enabled)emailCh[r.origin]=true})}
 async function loadLangs(){const m={};
  const {data}=await sb.from('messages').select('conversation_id,language').neq('language','en').not('language','is',null).limit(5000);
@@ -529,7 +532,7 @@ async function loadQueueSummary(){qmap={};
  const {data}=await sb.from('reply_queue').select('conversation_id,status').in('status',['queued','sending','failed']);
  (data||[]).forEach(r=>{const cur=qmap[r.conversation_id];if(!cur||r.status==='failed')qmap[r.conversation_id]=r.status});}
 // Filters: ?ch=<channel>&sub=<origin> (kept alongside ?c=<conversation>)
-function readFilterUrl(){const u=new URLSearchParams(location.search);const dg=MODE==='non_cs'?'all':'email';const g=u.get('ch')||dg;grp=GROUPS.some(x=>x[0]===g)?g:dg;
+function readFilterUrl(){const u=new URLSearchParams(location.search);const dg=(MODE==='non_cs'||MODE==='missed')?'all':'email';const g=u.get('ch')||dg;grp=GROUPS.some(x=>x[0]===g)?g:dg;
  const s2=u.get('sub')||'';sub=(SUBS[grp]||[]).some(x=>x[0]===s2)?s2:'';const d=u.get('draft')||'';dft=['ready','gaps','none'].includes(d)?d:'';
  scope='needs';unreadOnly=u.get('unread')==='1';const fl=u.get('flag')||'';pflt=['red','orange','yellow'].includes(fl)?fl:''} // Inbox only shows tickets needing a reply; Waiting and Resolved have their own pages.
 function writeFilterUrl(){const u=new URLSearchParams(location.search);
@@ -2622,7 +2625,7 @@ async function flagReplacement(c,order,host){
   closeActModal();await reloadActions(c,host)};
  const cancel=el('button','btn ghost','Cancel');cancel.type='button';cancel.onclick=closeActModal;
  m.bar.append(go,cancel)}
-async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;const picked=convs.find(x=>x.id===id);if(picked&&picked.is_mmc&&grp!=='mmc'){grp='mmc';sub='';writeFilterUrl()}drawChips();drawList();const c=convs.find(x=>x.id===id);const t=$('thread');t.innerHTML='';
+async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;const picked=convs.find(x=>x.id===id);if(picked&&picked.is_mmc&&grp!=='mmc'){grp='mmc';sub='';writeFilterUrl()}drawChips();drawList();const c=convs.find(x=>x.id===id);const t=$('thread');t.innerHTML='';if(missedMap[id]){const mb=el('div','missbanner');const mm=missedMap[id];mb.append(el('b',null,'⏰ Missed: '),document.createTextNode(mm.reason+(mm.missed_at?' Window closed '+new Date(mm.missed_at).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' UK.':'')+' We can’t reply here any more. Press Done once you’ve read it.'));t.append(mb)}
  document.body.classList.add('showthread');
  if(!c){t.append(el('div','empty','That conversation could not be found.'));return}
  if(push){const u=new URLSearchParams(location.search);u.set('c',id);history.pushState({c:id},'','?'+u.toString())}
