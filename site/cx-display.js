@@ -163,17 +163,38 @@
     return !!(hits && hits.length >= 2);
   }
 
-  function deadlineLeft(at, windowHours, warnHours) {
+  // Whole hours only, counted from the customer's last message.
+  // '12h left', 'under 1h left' in the last hour, '3h over' once the window has passed.
+  // Hot when that little time is left (warnHours; Amazon uses 4) or it is overdue.
+  // now is optional so a test can freeze the clock; the inbox omits it.
+  function deadlineLeft(at, windowHours, warnHours, now) {
     if (!at) return null;
-    var ms = new Date(at).getTime() + windowHours * 3600000 - Date.now();
-    if (isNaN(ms)) return null;
+    var start = new Date(at).getTime();
+    var clock = now == null ? Date.now() : new Date(now).getTime();
+    if (isNaN(start) || isNaN(clock)) return null;
+    var ms = start + windowHours * 3600000 - clock;
     var hot = ms <= (warnHours == null ? 4 : warnHours) * 3600000;
     if (ms < 0) {
       var late = Math.max(1, Math.round(-ms / 3600000));
-      return {text: late < 48 ? late + 'h over' : 'Overdue', hot: true, overdue: true};
+      return {text: late + 'h over', hot: true, overdue: true};
     }
-    if (ms < 3600000) return {text: Math.max(1, Math.ceil(ms / 60000)) + 'm left', hot: true};
+    if (ms < 3600000) return {text: 'under 1h left', hot: true};
     return {text: Math.floor(ms / 3600000) + 'h left', hot: hot};
+  }
+
+  // Which limit a needs-reply ticket counts down, and when the tag turns hot.
+  // Amazon stays at 24 hours (hot in the last 4). Facebook and Instagram are 7 days,
+  // hot in the last 28 hours, the same fraction of the window. Every other channel
+  // is the 48-hour answer rule, hot in the last 8 hours, as Walmart already was.
+  function replyWindow(origin) {
+    var o = String(origin || '');
+    if (o.indexOf('amazon') === 0) {
+      return {hours: 24, warn: 4, title: 'Amazon expects a reply within 24 hours'};
+    }
+    if (o === 'facebook' || o === 'instagram') {
+      return {hours: 168, warn: 28, title: 'Meta allows replies for up to 7 days'};
+    }
+    return {hours: 48, warn: 8, title: '48-hour answer rule'};
   }
 
   var SIGNOFF = {
@@ -781,6 +802,7 @@
     amazonOrder: amazonOrder,
     looksNonEnglish: looksNonEnglish,
     deadlineLeft: deadlineLeft,
+    replyWindow: replyWindow,
     amazonTemplates: amazonTemplates,
     replyLang: replyLang,
     discountSentence: discountSentence,

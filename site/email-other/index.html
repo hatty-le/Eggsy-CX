@@ -2441,9 +2441,8 @@ function rowMarks(c){const marks=[];
  if(MODE!=='non_cs'&&c.mail_kind==='non_cs'&&c.handled_at)marks.push({text:'Non-customer · ✋ '+whoShort(c.handled_by),hot:false,title:'Non-customer email, handled by '+c.handled_by});
  if(c.flag)marks.push({text:'Needs attention',hot:true,title:c.flag});
  if(qmap[c.id]==='failed')marks.push({text:'Reply failed',hot:true,title:'The last reply did not send'});
- const at=customerAt(c);
- if(String(c.origin).startsWith('amazon')&&bucketOf(c)==='inbox'&&window.EggsyDisplay){const left=EggsyDisplay.deadlineLeft(at,24,4);if(left)marks.push({text:left.text,hot:!!left.hot,title:'Amazon expects a reply within 24 hours of the customer’s message'})}
- else if(c.origin==='walmart'&&window.EggsyDisplay){const left=EggsyDisplay.deadlineLeft(at,48,8);if(left&&left.hot)marks.push({text:left.text,hot:true,title:'Walmart expects a reply within 48 hours'})}
+ // Time left only on Inbox tickets that need a reply. Waiting, Resolved, Junk, Non-customer and Missed do not show it.
+ if(MODE==='inbox'&&bucketOf(c)==='inbox'&&window.EggsyDisplay&&EggsyDisplay.replyWindow){const rule=EggsyDisplay.replyWindow(c.origin);const left=EggsyDisplay.deadlineLeft(customerAt(c),rule.hours,rule.warn);if(left)marks.push({text:left.text,hot:!!left.hot,title:rule.title})}
  return marks}
 function avatarFor(name){const parts=String(name||'?').trim().split(/\s+/).filter(Boolean);const letters=((parts[0]||'?')[0]+(parts[1]?parts[1][0]:'')).toUpperCase();
  const hue=[...String(name||'?')].reduce((n,ch)=>n+ch.charCodeAt(0),0)%360;const d=el('span','avatar',letters.slice(0,2));d.style.background='hsl('+hue+' 42% 38%)';d.setAttribute('aria-hidden','true');return d}
