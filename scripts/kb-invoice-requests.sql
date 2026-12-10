@@ -19,7 +19,7 @@ Save the draft with `public.cx_save_draft`. Pass `p_reply_type` as `invoice_requ
 
 Do not use square brackets. Brackets are only for a real gap.
 
-Automatic queue still waits (`invoice_not_ready`) until an invoice PDF is stored on the ticket when the reply says the invoice is attached. A person pressing Send is not held and is not refused for a missing invoice.
+The reply is not held for a missing invoice. Sending or queueing a reply that says the invoice is attached, when the ticket has no PDF yet, adds a pending follow-up action for CX to generate and upload it. An open invoice follow-up already on the ticket is kept, not duplicated. Creating the PDF marks that follow-up done.
 
 Eggsy creates the PDF with the `cx-invoice` function. For Amazon, Eggsy uploads that PDF on the order page in the browser (Manage Orders, the order, Upload invoice). Sending the file only in Buyer-Seller Messages does not count for Amazon Business.
 

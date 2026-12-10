@@ -56,8 +56,8 @@ assert.strictEqual(amazon.showPlatformUpload, true);
 assert.strictEqual(amazon.showAttachedButton, true);
 
 const needed = D.invoiceBanner({origin: 'amazon_de', emailChannel: false, requested: true});
-assert.strictEqual(needed.title, 'Invoice requested. Press Invoice to create it. Sending this reply is not held.');
-assert.ok(!/held until/i.test(needed.title));
+assert.strictEqual(needed.title, 'Invoice requested. Press Invoice to create it. Sending is not held: an action is added for the team.');
+assert.ok(!/stays held/i.test(needed.title));
 assert.strictEqual(D.invoiceBanner({origin: 'email_hey', requested: false, invoice: null}), null);
 
 const pages = ['inbox', 'waiting', 'resolved', 'junk', 'email-other'].map(function (name) {
@@ -72,12 +72,21 @@ assert.ok(html.includes('act-invoice-btn'));
 assert.ok(html.includes("functions/v1/cx-invoice"));
 assert.ok(html.includes('Upload a PDF instead'));
 assert.ok(html.includes('Download PDF'));
-assert.ok(!html.includes('go.disabled=blocked||'));
-assert.ok(html.includes("go.disabled=blocked;go.title=blocked?'There is no customer email address"));
-assert.ok(html.includes('Send is not held.'));
-assert.ok(!html.includes('Nothing can be sent'));
-assert.ok(!html.includes('Take them out before sending'));
-assert.ok(!html.includes('The reply can’t be sent until'));
-assert.ok(!html.includes('invoiceHeld(body)||invoiceHeld'));
+assert.ok(html.includes('go.disabled=blocked||has||gap||!!tr'));
+assert.ok(!html.includes('go.disabled=blocked||has||gap||inv'));
+assert.ok(html.includes('Take them out before sending'));
+assert.ok(html.includes('The reply can’t be sent until'));
+assert.ok(!html.includes('invoiceHeld(body)'));
+assert.ok(!html.includes('invoiceHeld(sendBody)'));
+assert.ok(html.includes('Send is not held: a follow-up action is added'));
+const mailer = fs.readFileSync(path.join(__dirname, '../supabase/functions/send-email-reply/index.ts'), 'utf8');
+assert.ok(!mailer.includes('refused (invoice)'));
+assert.ok(mailer.includes('it still contains [ ] placeholders'));
+const migration = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261210160000_human_reply_send_unblocked.sql'), 'utf8');
+assert.ok(migration.includes('non_shopify_rrr'));
+assert.ok(migration.includes('cx_log_released_hold_action'));
+assert.ok(migration.includes("kind', 'invoice'"));
+assert.ok(migration.includes('Fill in the [ ] items first'));
+assert.ok(!migration.includes('cx_human_reply_send'));
 
 console.log('invoice tests ok');
