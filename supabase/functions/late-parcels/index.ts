@@ -22,7 +22,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const admin = createClient(SUPABASE_URL, SERVICE_KEY);
-const VERSION = 5;
+const VERSION = 6;
 
 const cors = {
   "Access-Control-Allow-Origin": "https://eggsy-cx.vercel.app",
@@ -428,7 +428,13 @@ Deno.serve(async (req) => {
           : await admin.from("cx_late_parcels").upsert({ ...rec, flagged_at: nowIso }, { onConflict: "fulfillment_id" });
         if (w.error) throw new Error("tracker: " + w.error.message);
         results.push({ order: c.order_name, outcome, status, conversation_id: convId });
-      } catch (e) { results.push({ order: c.order_name, error: e instanceof Error ? e.message : String(e) }); return; }
+      } catch (e: any) {
+        const msg = e?.message ? [e.message, e.details, e.hint].filter(Boolean).join(" | ") : JSON.stringify(e);
+        results.push({ order: c.order_name, error: msg });
+        // Keep it visible on the tracker even if the ticket couldn't be opened.
+        if (!row) await admin.from("cx_late_parcels").upsert({ ...fields, status: "watching", flagged_at: nowIso, note: "Eggsy couldn't open a ticket for this one automatically. Check it by hand." }, { onConflict: "fulfillment_id" });
+        return;
+      }
     }
     if (outcome === "watching_to_ticket") tally.watching_to_ticket++;
     else if (row) tally.updated++;
