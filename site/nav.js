@@ -4,6 +4,7 @@
 var PAGES=[
  {href:'/',label:'Home',icon:'🏠',group:'Dashboard'},
  {href:'/metrics/',label:'Overview',icon:'📊',group:'Dashboard'},
+ {href:'/mood/',label:'Customer mood',icon:'🌡️',group:'Dashboard'},
  {href:'/inbox/',label:'Inbox',icon:'💬',count:'inbox',group:'Customer tickets'},
  {href:'/waiting/',label:'Waiting',icon:'⏳',count:'waiting',group:'Customer tickets'},
  {href:'/missed/',label:'Missed',icon:'⏰',count:'missed',group:'Customer tickets'},
