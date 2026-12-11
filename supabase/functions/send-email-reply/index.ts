@@ -58,6 +58,8 @@ async function findBuyerEmail(conv: any, ch: any, r: any) {
     // Plain email channels (e.g. Shopify form, when switched on): reply on the stored Gmail thread to the stored address.
     const to = String(r.to_address || conv.customer_handle || "").trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(to)) return { why: "no customer email address is stored for this conversation" };
+    // "Raise with 3PL" (Late deliveries page): always a fresh email, never a reply on an old thread with the 3PL.
+    if (r.message_tag === "threepl") return { to, subject: conv.subject || "Lucky Egg: late parcels to investigate", messageIdHdr: "", references: "", threadId: undefined, fresh: true };
     const META = "?format=metadata&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References";
     let m: any = null;
     // 1) the stored email; 2) if that id isn't in hey@ (older Grok imports), the customer's latest email in hey@;
@@ -166,7 +168,7 @@ async function sendOne(id: string) {
       return { id, result: "refused (size)" };
     }
   }
-  const subject = /^re:/i.test(found.subject.trim()) ? found.subject.trim() : "Re: " + found.subject.trim();
+  const subject = found.fresh || /^re:/i.test(found.subject.trim()) ? found.subject.trim() : "Re: " + found.subject.trim();
 
   // Claim (queued -> sending). Only one caller can win.
   const { data: claimed } = await SB.from("reply_queue").update({ status: "sending", sending_at: new Date().toISOString(), attempts: (r.attempts || 0) + 1, send_error: null,
