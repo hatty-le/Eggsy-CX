@@ -77,6 +77,15 @@ input,select{font:inherit;border:1px solid var(--line);border-radius:12px;paddin
 .invoicebanner b{display:block;font-size:13.5px;color:#7a4b00;margin-bottom:4px}
 .invoicebanner .invrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
 .qtag{background:#dcecff}.qtag.failed{background:#ffe1e1}
+.photos{margin-top:8px}.photos .photorow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.photos .pthumb{position:relative;width:72px;height:72px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#f6f3ea}
+.photos .pthumb img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in}
+.photos .pthumb button{position:absolute;top:3px;right:3px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:14px;line-height:22px;padding:0;cursor:pointer}
+.photos .pthumb.busy{display:flex;align-items:center;justify-content:center;font-size:11.5px;color:var(--muted);text-align:center;padding:4px}
+.photos .phint{font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.4}
+.photos .phint.manual{color:#7a5b00;background:#fff3d1;border-radius:8px;padding:6px 9px}
+.photos .msg{font-size:12.5px}
+.photos.drag{outline:2px dashed #f3c84b;outline-offset:4px;border-radius:10px}
 .tag.flagtag{background:#ffe1e1;color:#8a1c14}
 .flagbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#ffe1e1;color:#8a1c14;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13.5px}
 .flagbar .btn{margin-left:auto}
@@ -751,7 +760,7 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
    a.append(tg2,document.createTextNode(x.overview||x.subject||''));w.append(a)});t.append(w)}
  t.scrollTop=0;
 }
-function appendInvoiceClips(b,q,atts){(atts||[]).filter(a=>a.attached_reply_id===q.id).forEach(a=>b.append(el('div','okline','📎 '+(a.filename||'invoice.pdf'))))}
+function appendInvoiceClips(b,q,atts){(atts||[]).filter(a=>a.attached_reply_id===q.id).forEach(a=>b.append(el('div','okline',(a.kind==='photo'?'🖼️ ':'📎 ')+(a.filename||'invoice.pdf'))))}
 function sentExtras(b,q,c,atts){
  appendInvoiceClips(b,q,atts);
  if(q.status==='failed'){if(q.send_error)b.append(el('div','err',q.send_error));const acts=el('div','acts');const r=el('button','btn ghost','Edit and send again');r.onclick=()=>{const ta=document.getElementById('replybox');loadReplyForEdit(q)};acts.append(r);b.append(acts)}
@@ -790,6 +799,86 @@ const LSK=id=>'eggsy-composer:'+id;
 const lsGet=id=>{try{return JSON.parse(localStorage.getItem(LSK(id))||'{}')||{}}catch(e){return {}}};
 const lsSet=(id,v)=>{try{localStorage.setItem(LSK(id),JSON.stringify(v))}catch(e){}};
 const SIGNOFF='\n\nBest regards,\nThe Lucky Egg Team';
+// Photos on a reply (Hatty, 11 Dec 2026). Each photo is stored on the ticket (bucket cx-attachments,
+// kind 'photo'). On email channels send-email-reply attaches them to the next reply sent from this ticket.
+// Other channels (TikTok, Seller Central by browser, Meta, Walmart) can't take them automatically yet:
+// the box says so, offers each photo to download, and "Done" marks them attached.
+const PHOTO_MAX=6,PHOTO_EDGE=1600,PHOTO_KEEP_PNG=1.5*1024*1024;
+function photoSafeName(n,ext){const base=String(n||'photo').replace(/\.[^.]*$/,'').normalize('NFKD').replace(/[^\w-]+/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'photo';return base+'.'+ext}
+// Shrink big phone photos to 1600px JPEG so several fit in one email (Amazon allows 7 MB per message).
+// Small PNGs (screenshots) are kept as they are so text stays sharp.
+async function photoPrepare(file){
+ if(file.type==='image/png'&&file.size<=PHOTO_KEEP_PNG)return {blob:file,mime:'image/png',ext:'png'};
+ if(file.type==='image/jpeg'&&file.size<=400*1024)return {blob:file,mime:'image/jpeg',ext:'jpg'};
+ const url=URL.createObjectURL(file);
+ try{const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error('unreadable'));i.src=url});
+  const k=Math.min(1,PHOTO_EDGE/Math.max(img.naturalWidth,img.naturalHeight));
+  const cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(img.naturalWidth*k));cv.height=Math.max(1,Math.round(img.naturalHeight*k));
+  const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,cv.width,cv.height);g.drawImage(img,0,0,cv.width,cv.height);
+  const blob=await new Promise(ok=>cv.toBlob(ok,'image/jpeg',0.85));if(!blob)throw new Error('unreadable');
+  return {blob,mime:'image/jpeg',ext:'jpg'}}
+ finally{URL.revokeObjectURL(url)}}
+function photoBox(c,atts,ch){
+ const box=el('div','photos');
+ const auto=!!emailCh[c.origin];
+ let list=(atts||[]).filter(a=>a.kind==='photo'&&!a.attached_to_reply);
+ const row=el('div','photorow');
+ const inp=el('input');inp.type='file';inp.accept='image/jpeg,image/png,image/*';inp.multiple=true;inp.hidden=true;
+ const add=el('button','btn ghost','📷 Add photos');add.type='button';add.title='Attach photos to this reply (JPEG or PNG). You can also paste or drop them here.';
+ const msg=el('span','msg');
+ const hint=el('div','phint');
+ const done=el('button','btn ghost','Done: I attached them');done.type='button';
+ done.title='Use this once you have attached the photos yourself where the reply is posted.';
+ const setMsg=(t,bad)=>{msg.textContent=t||'';msg.style.color=bad?'#b3261e':''};
+ const where=(ch&&ch.label||'this channel').replace(/^Reply (via|by) /,'');
+ function drawHint(){
+  hint.className='phint'+(auto?'':' manual');
+  if(!list.length){hint.textContent='';hint.hidden=true;done.hidden=true;return}
+  hint.hidden=false;
+  if(auto)hint.textContent=(list.length===1?'This photo is':'These '+list.length+' photos are')+' attached to the next reply you send from here.'+(String(c.origin).startsWith('amazon')?' If hey@ has no Amazon email for this order and Eggsy posts the reply in Seller Central instead, the photos are not attached: add them there by hand.':'');
+  else hint.textContent='Eggsy CX can’t attach photos to '+where+' replies automatically yet. Open each photo, save it, and attach it where the reply is posted. Then press “Done”.';
+  done.hidden=auto}
+ async function signed(a){try{const {data}=await sb.storage.from('cx-attachments').createSignedUrl(a.storage_path,600);return data&&data.signedUrl}catch(e){return null}}
+ function thumb(a){const t=el('div','pthumb');const img=el('img');img.alt=a.filename||'photo';t.title=a.filename||'';
+  signed(a).then(u=>{if(u){img.src=u;img.onclick=()=>window.open(u,'_blank','noopener')}});
+  const x=el('button',null,'×');x.type='button';x.title='Remove this photo';x.setAttribute('aria-label','Remove '+(a.filename||'photo'));
+  x.onclick=async()=>{x.disabled=true;const {data,error}=await sb.from('cx_ticket_attachments').update({superseded:true}).eq('id',a.id).eq('attached_to_reply',false).select('id');
+   if(error||!data||!data.length){x.disabled=false;setMsg('Could not remove it'+(error?': '+error.message:' (it may have been sent already).'),true);return}
+   list=list.filter(z=>z.id!==a.id);draw();setMsg('')};
+  t.append(img,x);return t}
+ function draw(){row.innerHTML='';list.forEach(a=>row.append(thumb(a)));add.disabled=list.length>=PHOTO_MAX;row.append(add,done,msg);drawHint()}
+ async function addFiles(files){
+  files=[...files].filter(f=>f&&/^image\//.test(f.type||'')||/\.(jpe?g|png|heic|heif|webp)$/i.test(f&&f.name||''));
+  if(!files.length){setMsg('Choose a photo (JPEG or PNG).',true);return}
+  const room=PHOTO_MAX-list.length;if(room<=0){setMsg('Up to '+PHOTO_MAX+' photos per reply.',true);return}
+  if(files.length>room){setMsg('Only the first '+room+' added: up to '+PHOTO_MAX+' photos per reply.',true);files=files.slice(0,room)}else setMsg('');
+  for(const f of files){const ph=el('div','pthumb busy','Adding…');row.insertBefore(ph,add);
+   try{const p=await photoPrepare(f);
+    if(p.blob.size>10*1024*1024)throw new Error('That photo is over 10 MB.');
+    const id=crypto.randomUUID();
+    const filename=photoSafeName(f.name,p.ext);const path=c.id+'/'+id+'/'+filename;
+    const up=await sb.storage.from('cx-attachments').upload(path,p.blob,{contentType:p.mime,upsert:false});
+    if(up.error)throw new Error(up.error.message);
+    const row0={id,conversation_id:c.id,kind:'photo',storage_path:path,filename,mime_type:p.mime,size_bytes:p.blob.size,order_number:c.order_number||null,platform:c.origin,created_by:ME||'staff'};
+    const ins=await sb.from('cx_ticket_attachments').insert(row0);
+    if(ins.error)throw new Error(ins.error.message);
+    list.push(Object.assign({attached_to_reply:false,created_at:new Date().toISOString()},row0))}
+   catch(e){setMsg((/unreadable/.test(e&&e.message)?'Could not read '+(f.name||'that photo')+'. Save it as JPEG or PNG and try again.':'Could not add '+(f.name||'the photo')+': '+(e&&e.message||'error')),true)}
+   ph.remove()}
+  draw()}
+ add.onclick=()=>inp.click();
+ inp.onchange=()=>{const f=[...inp.files];inp.value='';addFiles(f)};
+ done.onclick=async()=>{if(!confirm('Mark '+(list.length===1?'this photo':'these '+list.length+' photos')+' as attached? They leave the reply box.'))return;done.disabled=true;
+  const ids=list.map(a=>a.id);const {error}=await sb.from('cx_ticket_attachments').update({attached_to_reply:true,attached_at:new Date().toISOString(),attached_by:ME||'staff'}).in('id',ids).eq('attached_to_reply',false);
+  done.disabled=false;if(error){setMsg('Could not update: '+error.message,true);return}list=[];draw();setMsg('Marked as attached.')};
+ // Paste (from the reply box) and drag-and-drop onto the reply area.
+ const onPaste=e=>{const fs=[...((e.clipboardData&&e.clipboardData.files)||[])].filter(f=>/^image\//.test(f.type));if(fs.length){e.preventDefault();addFiles(fs)}};
+ setTimeout(()=>{const ta=document.getElementById('replybox');if(ta&&box.isConnected)ta.addEventListener('paste',onPaste);
+  const host=box.closest('.composer')||box;
+  host.addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files')){e.preventDefault();box.classList.add('drag')}});
+  host.addEventListener('dragleave',e=>{if(!host.contains(e.relatedTarget))box.classList.remove('drag')});
+  host.addEventListener('drop',e=>{box.classList.remove('drag');const fs=e.dataTransfer&&e.dataTransfer.files;if(fs&&fs.length){e.preventDefault();addFiles(fs)}})},0);
+ box.append(inp,row,hint);draw();return box}
 function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
  extra=extra||{};const atts=extra.atts||[];const threadMsgs=extra.msgs||[];
  w.append(el('h3',null,'Reply'));
@@ -905,6 +994,7 @@ function composer(c,sug,extra){const w=el('div','composer');const ch=channel(c);
  if(/^tiktok/i.test(String(c.origin||''))){w.append(tplHost,newer,lbl,enLab,vStat,ta,trBox,req);loadVoucherStatus(c,vStat);}
  else w.append(tplHost,newer,lbl,enLab,ta,trBox,req);
  setLabel();
+ w.append(photoBox(c,atts,ch));
  const bar=el('div','bar');const go=el('button','btn','Send');go.disabled=blocked;go.type='button';
  const clr=el('button','btn ghost','Discard');clr.type='button';
  clr.onclick=()=>{if(ta.value.trim()&&ta.value!==SIGNOFF&&!confirm(cur?'Discard this reply? You can write your own instead.':'Clear what you have written?'))return;

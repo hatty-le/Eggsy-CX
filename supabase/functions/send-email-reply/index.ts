@@ -88,6 +88,9 @@ async function findBuyerEmail(conv: any, ch: any, r: any) {
 const enc = new TextEncoder();
 const JSON_SEND_LIMIT = 3_500_000;
 const HARD_LIMIT = 20 * 1024 * 1024;
+// Amazon buyer-seller messages take at most 7 MB of attachments per message.
+const AMAZON_LIMIT = 7 * 1024 * 1024;
+const MAX_PHOTOS = 6;
 
 async function gmailUpload(mime: string) {
   const r = await fetch("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media", {
@@ -102,17 +105,20 @@ async function gmailUpload(mime: string) {
   return j;
 }
 
+// Invoices and credit notes (newest 3), then photos added in the reply box (oldest first, as added).
+// Kind "other" is never sent: those are files Eggsy stored for the team.
 async function pendingFiles(conversationId: string) {
-  const { data, error } = await SB.from("cx_ticket_attachments")
+  const base = () => SB.from("cx_ticket_attachments")
     .select("id,storage_path,filename,mime_type,kind,created_at")
     .eq("conversation_id", conversationId)
     .eq("superseded", false)
-    .eq("attached_to_reply", false)
-    .in("kind", ["invoice", "credit_note"])
-    .order("created_at", { ascending: false })
-    .limit(3);
-  if (error) throw new Error("attachment lookup failed");
-  return data || [];
+    .eq("attached_to_reply", false);
+  const [docs, photos] = await Promise.all([
+    base().in("kind", ["invoice", "credit_note"]).order("created_at", { ascending: false }).limit(3),
+    base().eq("kind", "photo").order("created_at", { ascending: true }).limit(MAX_PHOTOS),
+  ]);
+  if (docs.error || photos.error) throw new Error("attachment lookup failed");
+  return [...(docs.data || []), ...(photos.data || [])];
 }
 
 async function downloadFiles(rows: { id: string; storage_path: string; filename: string; mime_type: string; kind: string }[]): Promise<MimeAttachment[]> {
@@ -159,12 +165,14 @@ async function sendOne(id: string) {
   if (files.length) {
     try { attachments = await downloadFiles(files); }
     catch {
-      await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: the invoice file could not be read. Generate it, then send again." }).eq("id", id).eq("status", "queued");
-      return { id, result: "refused (invoice file)" };
+      const what = files.some((f) => f.kind === "photo") ? "an attached file (invoice or photo) could not be read. Remove the photo and add it again, or regenerate the invoice," : "the invoice file could not be read. Generate it,";
+      await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: " + what + " then send again." }).eq("id", id).eq("status", "queued");
+      return { id, result: "refused (attachment file)" };
     }
     const total = attachments.reduce((s, a) => s + a.bytes.byteLength, 0);
-    if (total > HARD_LIMIT) {
-      await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: the invoice files are over the 20 MB email limit." }).eq("id", id).eq("status", "queued");
+    const amazon = conv.origin.startsWith("amazon") && !test;
+    if (total > (amazon ? AMAZON_LIMIT : HARD_LIMIT)) {
+      await SB.from("reply_queue").update({ status: "failed", email_attempted_at: new Date().toISOString(), send_error: "Not sent: the attachments are over the " + (amazon ? "7 MB Amazon" : "20 MB email") + " limit. Remove a photo and send again." }).eq("id", id).eq("status", "queued");
       return { id, result: "refused (size)" };
     }
   }
@@ -181,7 +189,7 @@ async function sendOne(id: string) {
     const mime = buildMime(found.to, subject, found.messageIdHdr, found.references, r.body, attachments);
     const size = enc.encode(mime).byteLength;
     if (size > HARD_LIMIT) {
-      await SB.from("reply_queue").update({ status: "failed", send_error: "Not sent: the invoice files are over the 20 MB email limit." }).eq("id", id).eq("status", "sending");
+      await SB.from("reply_queue").update({ status: "failed", send_error: "Not sent: the attachments are over the 20 MB email limit. Remove a photo and send again." }).eq("id", id).eq("status", "sending");
       return { id, result: "refused (size)" };
     }
     sent = size > JSON_SEND_LIMIT
