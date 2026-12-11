@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Late deliveries · Eggsy CX</title>
+<style>
+:root{--yolk:#FFC83D;--ink:#1d1b26;--muted:#6b6878;--bg:#FFF9EC;--card:#fff;--line:#eadfc4;--red:#d93025}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;gap:12px;flex-wrap:wrap}
+.ptitle{margin:0;font-size:22px}
+.btn{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:600;text-decoration:none;cursor:pointer;font-size:13px;display:inline-block;white-space:nowrap}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:default}
+.card{background:var(--card);border-radius:18px;box-shadow:0 2px 10px rgba(0,0,0,.05);padding:18px 20px;margin-bottom:16px}
+#auth{max-width:420px;margin:60px auto;padding:28px;text-align:center}
+#auth h1{margin:0 0 8px}#auth p{color:var(--muted)}
+input,select{font:inherit;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fff}
+.msg{font-size:14px;color:var(--muted);min-height:20px}
+#app{display:none;max-width:1380px;margin:0 auto;padding:0 24px 24px}
+.intro{color:var(--muted);font-size:14px;margin:0 0 14px;line-height:1.5}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.tab.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tab .n{margin-left:6px;font-size:12px;opacity:.75}
+.tools{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.tools input{min-width:260px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px 8px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:pointer}
+td{padding:9px 8px;border-bottom:1px solid #f3ecd9;vertical-align:top}
+td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.late{font-weight:800;font-size:15px}
+.late.l1{color:#9a6b00}.late.l2{color:#c25400}.late.l3{color:var(--red)}
+.pill{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;white-space:nowrap}
+.p-watching{background:#FFF1C2;color:#7a5a00}.p-ticket{background:#fde0dd;color:#a5221a}.p-in_touch{background:#e3ecfb;color:#244a8f}
+.p-delivered{background:#d7f2e3;color:#1d5c3a}.p-closed{background:#eee;color:#666}.p-problem{background:var(--red);color:#fff}
+.acts{display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+.linkbtn{background:none;border:0;padding:0;color:#7a5a00;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:underline}
+.empty{color:var(--muted);text-align:center;padding:30px 20px;line-height:1.5}
+.note{font-size:12px;color:var(--muted);font-style:italic}
+@media (max-width:900px){#app{padding:0 12px 12px}thead{display:none}table,tbody,tr,td{display:block;width:100%}tr{padding:10px 0;border-bottom:1px solid var(--line)}td{border:0;padding:3px 0}}
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<header><h1 class="ptitle">Late deliveries</h1><button class="btn ghost" id="refresh" type="button">Refresh</button></header>
+
+<section id="auth" class="card">
+ <h1>Late deliveries</h1>
+ <p>Log in with your <b>@luckyegg.co</b> Google account.</p>
+ <div id="gsign" style="margin:16px 0 6px"></div>
+ <p class="msg" id="amsg" role="status"></p>
+</section>
+
+<main id="app">
+ <p class="intro">Every Shopify parcel that is past its expected delivery date and not delivered, or where the courier reports a problem. Eggsy checks every morning. Parcels only <b>1 working day</b> behind sit under <b>Watching</b> with no action needed; if they're still not delivered a day later, Eggsy opens a red ticket with a heads-up draft for you to check and send. Courier problems (failed delivery, delayed, not delivered) get a ticket straight away. Expected dates come from the courier's estimate in Shopify, or our usual times (UK 3, Ireland 5, everywhere else 7 working days after dispatch). TikTok Shop parcels will join once its API is connected.</p>
+ <div class="card">
+  <div class="tabs" id="tabs"></div>
+  <div class="tools"><input id="q" type="search" placeholder="Search order, customer, tracking number, courier"><select id="country"><option value="">All countries</option></select><select id="carrier"><option value="">All couriers</option></select></div>
+  <div id="list"><div class="empty">Loading…</div></div>
+ </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
+const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
+const $=id=>document.getElementById(id);
+const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
+const okEmail=EggsyAuth.okEmail;
+const setMsg=(t,bad)=>{$('amsg').textContent=t;$('amsg').style.color=bad?'#b3261e':''};
+EggsyAuth.button($('gsign'),sb,setMsg);
+sb.auth.onAuthStateChange((_e,session)=>render(session));
+EggsyAuth.handleRedirect(sb,setMsg).then(()=>sb.auth.getSession()).then(({data})=>render(data.session));
+let started=false,rows=[],convs={},tab=new URLSearchParams(location.search).get('tab')||'ticket',sortKey='late',sortDir=-1;
+function render(session){
+ const email=session&&session.user&&session.user.email;
+ if(!email){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;return}
+ if(!okEmail(email)){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;EggsyAuth.reject(sb,email,setMsg);return}
+ EggsyNav.setUser(email,()=>sb.auth.signOut(),sb);EggsyNav.takeReturn();
+ $('auth').style.display='none';$('app').style.display='block';
+ if(!started){started=true;load()}
+}
+const TABS=[['ticket','Needs action','Red ticket open with a heads-up draft'],['watching','Watching','1 working day late, nothing to do yet'],['in_touch','Customer in touch','They already wrote in: answer their ticket'],['delivered','Delivered',''],['closed','Closed','']];
+const STATUS_WORDS={FULFILLED:'Shipped, no courier updates',MARKED_AS_FULFILLED:'Marked as shipped, no courier updates',LABEL_PRINTED:'Label printed',LABEL_PURCHASED:'Label bought',CONFIRMED:'Confirmed by courier',IN_TRANSIT:'In transit',OUT_FOR_DELIVERY:'Out for delivery',READY_FOR_PICKUP:'At a pickup point',SUBMITTED:'Submitted to courier',ATTEMPTED_DELIVERY:'Delivery attempted, failed',DELAYED:'Delayed',FAILURE:'Delivery failure',NOT_DELIVERED:'Not delivered',DELIVERED:'Delivered'};
+const day=d=>d?new Date(d).toLocaleDateString('en-GB',{timeZone:'Europe/London',weekday:'short',day:'numeric',month:'short'}):'';
+const flagOf=c=>c&&c.length===2?String.fromCodePoint(...[...c.toUpperCase()].map(x=>127397+x.charCodeAt(0))):'';
+$('refresh').onclick=()=>load();
+['q','country','carrier'].forEach(id=>$(id).addEventListener('input',draw));
+async function load(){
+ $('list').innerHTML='';$('list').append(el('div','empty','Loading…'));
+ const {data,error}=await sb.from('cx_late_parcels').select('*').order('flagged_at',{ascending:false}).limit(2000);
+ if(error){$('list').innerHTML='';$('list').append(el('div','empty','Could not load: '+error.message));return}
+ rows=data||[];
+ const ids=[...new Set(rows.map(r=>r.conversation_id).filter(Boolean))];convs={};
+ for(let i=0;i<ids.length;i+=200){const {data:cs}=await sb.from('cx_conversation_state').select('conversation_id,bucket').in('conversation_id',ids.slice(i,i+200));(cs||[]).forEach(c=>convs[c.conversation_id]=c.bucket)}
+ fillSelect('country',rows.map(r=>r.country));fillSelect('carrier',rows.map(r=>r.carrier||'Unknown'));
+ draw()}
+function fillSelect(id,vals){const s=$(id),cur=s.value;const first=s.options[0];s.innerHTML='';s.append(first);[...new Set(vals.filter(Boolean))].sort().forEach(v=>{const o=el('option',null,id==='country'?flagOf(v)+' '+v:v);o.value=v;s.append(o)});s.value=cur}
+function draw(){
+ const tabs=$('tabs');tabs.innerHTML='';
+ TABS.forEach(([k,l,hint])=>{const b=el('button','tab'+(tab===k?' on':''));b.type='button';b.title=hint;b.append(document.createTextNode(l),el('span','n',String(rows.filter(r=>r.status===k).length)));b.onclick=()=>{tab=k;history.replaceState(null,'','?tab='+k);draw()};tabs.append(b)});
+ const q=$('q').value.trim().toLowerCase(),co=$('country').value,ca=$('carrier').value;
+ let list=rows.filter(r=>r.status===tab&&(!co||r.country===co)&&(!ca||(r.carrier||'Unknown')===ca)&&(!q||[r.order_name,r.first_name,r.customer_email,r.tracking_number,r.carrier,r.city].join(' ').toLowerCase().includes(q)));
+ const val=r=>sortKey==='late'?(r.reason==='problem'?100:0)+(r.working_days_late||0):sortKey==='shipped'?r.shipped_at:sortKey==='due'?r.due_at:sortKey==='order'?r.order_name:(r[sortKey]||'');
+ list.sort((a,b)=>{const x=val(a),y=val(b);return (x>y?1:x<y?-1:0)*sortDir});
+ const box=$('list');box.innerHTML='';
+ if(!list.length){box.append(el('div','empty',tab==='ticket'?'No late parcels need action right now.':'Nothing here.'));return}
+ const tb=el('table'),th=el('thead'),hr=el('tr');
+ [['order','Order'],['country','Customer'],['carrier','Courier'],['shipped','Shipped'],['due','Expected'],['late','Late by'],['display_status','Latest tracking'],[null,'']].forEach(([k,l])=>{const h=el('th',null,l+(k&&k===sortKey?(sortDir>0?' ▲':' ▼'):''));if(k)h.onclick=()=>{if(sortKey===k)sortDir=-sortDir;else{sortKey=k;sortDir=k==='late'?-1:1}draw()};hr.append(h)});
+ th.append(hr);tb.append(th);const body=el('tbody');
+ list.forEach(r=>{const tr=el('tr');
+  const c1=el('td');const ob=el('b',null,r.order_name||'');c1.append(ob);const sid=String(r.order_id||'').split('/').pop();
+  if(sid){const a=el('a',null,'Open in Shopify');a.href='https://admin.shopify.com/store/lucky-egg-ltd/orders/'+sid;a.target='_blank';a.rel='noopener';a.style.fontSize='12px';c1.append(el('br'),a)}
+  const c2=el('td');c2.append(document.createTextNode(r.first_name||'—'),el('small',null,(r.customer_email||'')),el('small',null,flagOf(r.country)+' '+[r.city,r.country].filter(Boolean).join(', ')));
+  const c3=el('td');c3.append(document.createTextNode(r.carrier||'Unknown'));if(r.tracking_url){const a=el('a',null,r.tracking_number||'Track');a.href=r.tracking_url;a.target='_blank';a.rel='noopener';const s=el('small');s.append(a);c3.append(s)}else if(r.tracking_number)c3.append(el('small',null,r.tracking_number));else c3.append(el('small',null,'No tracking number'));
+  const c4=el('td',null,day(r.shipped_at));
+  const c5=el('td',null,day(r.due_at));c5.append(el('small',null,r.due_source==='shopify'?'courier estimate':'our usual time'));
+  const n=r.working_days_late||0;const c6=el('td');const lb=el('span','late '+(n>=3?'l3':n===2?'l2':'l1'),n?n+' day'+(n===1?'':'s'):'—');c6.append(lb,el('small',null,'working days'));
+  const c7=el('td');if(r.reason==='problem')c7.append(el('span','pill p-problem','Courier problem'),el('br'));c7.append(document.createTextNode(STATUS_WORDS[r.display_status]||r.display_status||''));if(r.last_event)c7.append(el('small',null,r.last_event));
+  if(r.status==='delivered'&&r.delivered_at)c7.append(el('small',null,'Delivered '+day(r.delivered_at)));
+  if(r.last_checked_at)c7.append(el('small',null,'Checked '+day(r.last_checked_at)));
+  const c8=el('td');const acts=el('div','acts');
+  if(r.conversation_id){const a=el('a','btn',r.status==='in_touch'?'Open their ticket':'Open ticket');a.href='/inbox/?c='+encodeURIComponent(r.conversation_id);acts.append(a);
+   const b=convs[r.conversation_id];if(b)acts.append(el('small',null,b==='inbox'?'In Inbox':b==='waiting'?'Waiting on customer':b==='resolved'?'Ticket resolved':b))}
+  if(r.status==='watching'){const b=el('button','btn ghost','Open ticket now');b.type='button';b.onclick=()=>openTicket(r,b);acts.append(b)}
+  if(['watching','ticket','in_touch'].includes(r.status)){
+   const d=el('button','linkbtn','Mark delivered');d.type='button';d.onclick=()=>setStatus(r,'delivered');acts.append(d);
+   const x=el('button','linkbtn','Close (no action needed)');x.type='button';x.onclick=()=>setStatus(r,'closed',true);acts.append(x)}
+  else{const o=el('button','linkbtn','Reopen');o.type='button';o.onclick=()=>setStatus(r,'open');acts.append(o)}
+  if(r.note)acts.append(el('div','note',r.note));
+  if(r.closed_by&&['closed','delivered'].includes(r.status))acts.append(el('small',null,'by '+r.closed_by.split('@')[0]+' '+day(r.closed_at)));
+  c8.append(acts);
+  tr.append(c1,c2,c3,c4,c5,c6,c7,c8);body.append(tr)});
+ tb.append(body);box.append(tb)}
+async function setStatus(r,status,askNote){
+ let note=null;if(askNote){note=prompt('Why close it? (optional)','');if(note===null)return}
+ const {error}=await sb.rpc('cx_late_parcel_set',{p_id:r.id,p_status:status,p_note:note});
+ if(error){alert('Could not update: '+error.message);return}load()}
+async function openTicket(r,btn){btn.disabled=true;btn.textContent='Opening…';
+ const {data:{session}}=await sb.auth.getSession();
+ let res={};try{const rs=await fetch(SUPABASE_URL+'/functions/v1/late-parcels',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(session&&session.access_token),apikey:SUPABASE_KEY},body:JSON.stringify({mode:'ticket',id:r.id})});res=await rs.json().catch(()=>({}))}catch(e){res={error:'network'}}
+ if(!res.ok){btn.disabled=false;btn.textContent='Open ticket now';alert('Could not open the ticket: '+(res.error||'unknown error'));return}
+ location.href='/inbox/?c='+encodeURIComponent(res.conversation_id)}
+</script>
+</body>
+</html>
