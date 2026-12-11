@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Sentiment · Eggsy CX</title>
+<style>
+:root{--yolk:#FFC83D;--ink:#1d1b26;--muted:#6b6878;--bg:#FFF9EC;--card:#fff;--line:#eadfc4;--happy:#2f9e5b;--neutral:#b9b4a6;--unhappy:#d93025}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;gap:12px}
+.ptitle{margin:0;font-size:22px}
+.btn{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:10px 18px;font-weight:600;text-decoration:none;cursor:pointer;font-size:14px;display:inline-block;white-space:nowrap}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.small{padding:6px 12px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:default}
+.card{background:var(--card);border-radius:18px;box-shadow:0 2px 10px rgba(0,0,0,.05);padding:18px 20px;margin-bottom:16px}
+#auth{max-width:420px;margin:60px auto;padding:28px;text-align:center}
+#auth h1{margin:0 0 8px}#auth p{color:var(--muted)}
+input,select,textarea{font:inherit;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fff}
+.msg{font-size:14px;color:var(--muted);min-height:20px}
+#app{display:none;max-width:1280px;margin:0 auto;padding:0 24px 24px}
+.intro{color:var(--muted);font-size:14px;margin:0 0 14px;line-height:1.5}
+h2{font-size:17px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:13px;margin:0 0 14px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.tile{border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.tile .k{font-size:12px;color:var(--muted);font-weight:600}
+.tile .v{font-size:28px;font-weight:800;margin-top:2px}
+.tile .d{font-size:12.5px;color:var(--muted);margin-top:2px}
+.up{color:#b3261e}.down{color:#1d7a46}
+.legend{display:flex;gap:14px;font-size:12.5px;color:var(--muted);margin:6px 0 0}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+svg text{font-family:inherit}
+#chart svg{max-height:230px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px;border-bottom:1px solid #f3ecd9;vertical-align:top}
+.rname b{display:block}.rname small{color:var(--muted)}
+.num{font-weight:700;font-size:16px}.num small{display:block;font-weight:500;font-size:12px;color:var(--muted)}
+.acts{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:260px}.acts .act{align-self:stretch}
+.act{border:1px solid var(--line);border-radius:12px;padding:8px 10px;font-size:13px}
+.act b{display:block}
+.act .meta{color:var(--muted);font-size:12px;margin-top:2px}
+.st{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px}
+.st-planned{background:#eef0f6}.st-in_progress{background:#FFE8A6}.st-done{background:#d7f2e3;color:#1d5c3a}.st-dropped{background:#eee;color:#777}
+.linkbtn{background:none;border:0;padding:0;color:#7a5a00;font:inherit;font-size:13px;font-weight:600;cursor:pointer;text-decoration:underline}
+.form{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:6px;margin-top:6px}
+.form textarea{grid-column:1/-1;min-height:50px}
+.form .row{grid-column:1/-1;display:flex;gap:6px}
+.ex{margin-top:8px;border-top:1px dashed var(--line);padding-top:8px}
+.ex .e{font-size:13px;padding:6px 0;border-bottom:1px solid #f6f0e0}
+.ex .e small{color:var(--muted)}
+.mood{font:inherit;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 6px}
+.empty{color:var(--muted);text-align:center;padding:30px 20px;line-height:1.5}
+.warn{background:#fff4d6;border:1px solid #f0d58a;border-radius:12px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
+@media (max-width:900px){.tiles{grid-template-columns:1fr 1fr}#app{padding:0 12px 12px}.form{grid-template-columns:1fr 1fr}
+ thead{display:none}table,tbody,tr,td{display:block;width:100%}tr{padding:10px 0;border-bottom:1px solid var(--line)}td{border:0;padding:4px 0}}
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<header><h1 class="ptitle">Sentiment</h1>
+ <label style="font-size:13px;color:var(--muted)">Show <select id="weeks"><option value="8">8 weeks</option><option value="12" selected>12 weeks</option><option value="26">26 weeks</option></select></label></header>
+
+<section id="auth" class="card">
+ <h1>Sentiment</h1>
+ <p>Log in with your <b>@luckyegg.co</b> Google account.</p>
+ <div id="gsign" style="margin:16px 0 6px"></div>
+ <p class="msg" id="amsg" role="status"></p>
+</section>
+
+<main id="app">
+ <p class="intro">How customers feel when they write to us, on every channel. Eggsy gives each customer message a sentiment: happy, neutral or unhappy, and gives every unhappy one a reason. Below each reason, log what we're doing to stop it and watch whether the line comes down. Labels are Eggsy's judgement: if one is wrong, change it on the ticket. Weeks run Monday to Sunday, UK time.</p>
+ <div id="coverage"></div>
+ <div class="card">
+  <h2>Last 4 weeks</h2>
+  <p class="sub">Share of labelled customer messages, compared with the 4 weeks before.</p>
+  <div class="tiles" id="tiles"></div>
+ </div>
+ <div class="card">
+  <h2>Sentiment by week</h2>
+  <p class="sub">Each bar is 100% of the labelled customer messages that week.</p>
+  <div id="chart"></div>
+  <div class="legend"><span><i style="background:var(--happy)"></i>Happy</span><span><i style="background:var(--neutral)"></i>Neutral</span><span><i style="background:var(--unhappy)"></i>Unhappy</span></div>
+ </div>
+ <div class="card">
+  <h2>Why customers are unhappy, and what we're doing about it</h2>
+  <p class="sub">Unhappy messages by reason. The small chart is the weekly count; a dashed line marks when an action started. A drop after an action is a good sign, not proof: seasonal swings (like December post) move these too.</p>
+  <div id="reasons"><div class="empty">Loading…</div></div>
+ </div>
+ <div class="card">
+  <h2>Turned round</h2>
+  <p class="sub">Tickets whose first message was unhappy, by the week they came in, and how many ended neutral or happy by the customer's last message.</p>
+  <div id="turn"></div>
+ </div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
+const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
+const $=id=>document.getElementById(id);
+const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
+const okEmail=EggsyAuth.okEmail;
+const STATUS={planned:'Planned',in_progress:'In progress',done:'Done',dropped:'Dropped'};
+let me='',weeks=[],reasons=[],actions=[],turn=[];
+const setMsg=(t,bad)=>{$('amsg').textContent=t;$('amsg').style.color=bad?'#b3261e':''};
+EggsyAuth.button($('gsign'),sb,setMsg);
+sb.auth.onAuthStateChange((_e,session)=>render(session));
+EggsyAuth.handleRedirect(sb,setMsg).then(()=>sb.auth.getSession()).then(({data})=>render(data.session));
+let started=false;
+function render(session){
+ const email=session&&session.user&&session.user.email;
+ if(!email){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;return}
+ if(!okEmail(email)){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;EggsyAuth.reject(sb,email,setMsg);return}
+ me=email.toLowerCase();EggsyNav.setUser(email,()=>sb.auth.signOut(),sb);EggsyNav.takeReturn();
+ $('auth').style.display='none';$('app').style.display='block';
+ if(!started){started=true;load()}
+}
+$('weeks').onchange=()=>load();
+const pct=(n,d)=>d?Math.round(n*100/d):0;
+const wkLabel=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+async function load(){
+ const n=+$('weeks').value;
+ const [w,r,a,t]=await Promise.all([sb.rpc('cx_mood_weekly',{p_weeks:Math.max(n,8)}),sb.from('cx_unhappy_reasons').select('key,label,hint,sort').order('sort'),
+  sb.from('cx_root_cause_actions').select('*').order('started_on',{ascending:true,nullsFirst:false}),sb.rpc('cx_mood_turnaround',{p_weeks:n})]);
+ const err=[w,r,a,t].find(x=>x.error);
+ if(err){$('reasons').innerHTML='';$('reasons').append(el('div','empty','Could not load: '+err.error.message));return}
+ weeks=w.data||[];reasons=r.data||[];actions=a.data||[];turn=t.data||[];
+ drawCoverage();drawTiles();drawChart(weeks.slice(-n));drawReasons(weeks.slice(-n));drawTurn();
+}
+function drawCoverage(){const box=$('coverage');box.innerHTML='';
+ const recent=weeks.slice(-4);const lab=recent.reduce((s,x)=>s+x.labelled,0),un=recent.reduce((s,x)=>s+x.unlabelled,0);
+ if(un>0&&un>=(lab+un)*0.05){const d=el('div','warn');d.textContent='Eggsy is still labelling: '+lab+' of '+(lab+un)+' customer messages from the last 4 weeks have a sentiment so far ('+pct(lab,lab+un)+'%). It labels a batch every hour from 8am to 8pm, newest first, so these numbers will settle over the next few days.';box.append(d)}}
+function sumW(list){return list.reduce((s,x)=>({h:s.h+x.happy,n:s.n+x.neutral,u:s.u+x.unhappy,l:s.l+x.labelled}),{h:0,n:0,u:0,l:0})}
+function drawTiles(){const box=$('tiles');box.innerHTML='';
+ const cur=sumW(weeks.slice(-4)),prev=sumW(weeks.slice(-8,-4));
+ const tile=(k,v,pv,bad)=>{const t=el('div','tile');t.append(el('div','k',k),el('div','v',v+'%'));
+  if(prev.l){const diff=v-pv;const d=el('div','d',(diff>0?'▲ ':diff<0?'▼ ':'')+Math.abs(diff)+' pts vs previous 4 weeks');if(diff)d.classList.add((diff>0)===bad?'up':'down');t.append(d)}else t.append(el('div','d','No earlier weeks labelled yet'));
+  box.append(t)};
+ tile('😊 Happy',pct(cur.h,cur.l),pct(prev.h,prev.l),false);
+ tile('😐 Neutral',pct(cur.n,cur.l),pct(prev.n,prev.l),null);
+ tile('😠 Unhappy',pct(cur.u,cur.l),pct(prev.u,prev.l),true);
+ const t=el('div','tile');t.append(el('div','k','Messages labelled'),el('div','v',String(cur.l)),el('div','d','customer messages in the last 4 weeks'));box.append(t)}
+function drawChart(list){const box=$('chart');box.innerHTML='';
+ const W=Math.max(list.length*56,320),H=190,top=10,bh=140,ns='http://www.w3.org/2000/svg';
+ const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('width','100%');svg.setAttribute('role','img');svg.setAttribute('aria-label','Weekly sentiment of customer messages');
+ const bw=Math.min(34,W/list.length-14);
+ list.forEach((w,i)=>{const x=i*(W/list.length)+(W/list.length-bw)/2;let y=top;
+  const parts=[['unhappy','var(--unhappy)'],['neutral','var(--neutral)'],['happy','var(--happy)']];
+  if(!w.labelled){const r=document.createElementNS(ns,'rect');r.setAttribute('x',x);r.setAttribute('y',top);r.setAttribute('width',bw);r.setAttribute('height',bh);r.setAttribute('fill','#f3eee0');r.setAttribute('rx',4);svg.append(r)}
+  parts.forEach(([k,col])=>{if(!w.labelled)return;const h=bh*w[k]/w.labelled;if(h<=0)return;const r=document.createElementNS(ns,'rect');r.setAttribute('x',x);r.setAttribute('y',y);r.setAttribute('width',bw);r.setAttribute('height',h);r.setAttribute('fill',col);
+   const tt=document.createElementNS(ns,'title');tt.textContent='w/c '+wkLabel(w.week)+': '+k+' '+pct(w[k],w.labelled)+'% ('+w[k]+' of '+w.labelled+' labelled)';r.append(tt);svg.append(r);y+=h});
+  if(w.labelled){const u=document.createElementNS(ns,'text');u.setAttribute('x',x+bw/2);u.setAttribute('y',top+bh+14);u.setAttribute('text-anchor','middle');u.setAttribute('font-size','11');u.setAttribute('font-weight','700');u.setAttribute('fill','#b3261e');u.textContent=pct(w.unhappy,w.labelled)+'%';svg.append(u)}
+  const l=document.createElementNS(ns,'text');l.setAttribute('x',x+bw/2);l.setAttribute('y',H-8);l.setAttribute('text-anchor','middle');l.setAttribute('font-size','11');l.setAttribute('fill','#6b6878');l.textContent=wkLabel(w.week);svg.append(l)});
+ box.append(svg);box.append(el('div','sub','Red figure under each bar: % unhappy that week. Grey bars have no labels yet.'))}
+function spark(list,key,acts){const ns='http://www.w3.org/2000/svg';const W=170,H=44,pad=4;const vals=list.map(w=>(w.reasons&&w.reasons[key])||0);const max=Math.max(1,...vals);
+ const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('width',W);svg.setAttribute('height',H);
+ const xs=i=>pad+(W-2*pad)*(list.length<2?0:i/(list.length-1)),ys=v=>H-pad-(H-2*pad)*v/max;
+ acts.filter(a=>a.started_on).forEach(a=>{const t=new Date(a.started_on+'T12:00:00Z').getTime();const first=new Date(list[0].week+'T12:00:00Z').getTime(),last=new Date(list[list.length-1].week+'T12:00:00Z').getTime()+6*864e5;
+  if(t<first||t>last)return;const x=pad+(W-2*pad)*(t-first)/((last-first)||1);const ln=document.createElementNS(ns,'line');ln.setAttribute('x1',x);ln.setAttribute('x2',x);ln.setAttribute('y1',2);ln.setAttribute('y2',H-2);ln.setAttribute('stroke','#7a5a00');ln.setAttribute('stroke-dasharray','3 3');
+  const tt=document.createElementNS(ns,'title');tt.textContent=a.title+' (started '+a.started_on+')';ln.append(tt);svg.append(ln)});
+ const p=document.createElementNS(ns,'polyline');p.setAttribute('points',vals.map((v,i)=>xs(i)+','+ys(v)).join(' '));p.setAttribute('fill','none');p.setAttribute('stroke','#d93025');p.setAttribute('stroke-width','2');svg.append(p);
+ vals.forEach((v,i)=>{const c=document.createElementNS(ns,'circle');c.setAttribute('cx',xs(i));c.setAttribute('cy',ys(v));c.setAttribute('r',2.4);c.setAttribute('fill','#d93025');const tt=document.createElementNS(ns,'title');tt.textContent='w/c '+wkLabel(list[i].week)+': '+v;c.append(tt);svg.append(c)});
+ return svg}
+function drawReasons(list){const box=$('reasons');box.innerHTML='';
+ const cnt=(ws,k)=>ws.reduce((s,w)=>s+((w.reasons&&w.reasons[k])||0),0);
+ const cur4=weeks.slice(-4),prev4=weeks.slice(-8,-4);const curU=cur4.reduce((s,w)=>s+w.unhappy,0);
+ const rows=reasons.map(r=>({r,c:cnt(cur4,r.key),p:cnt(prev4,r.key),acts:actions.filter(a=>a.reason===r.key)})).sort((a,b)=>b.c-a.c||a.r.sort-b.r.sort);
+ const tb=el('table');const th=el('thead');const hr=el('tr');['Reason','Last 4 weeks','Before that','Weekly trend','What we’re doing'].forEach(h=>hr.append(el('th',null,h)));th.append(hr);tb.append(th);
+ const body=el('tbody');
+ rows.forEach(({r,c,p,acts})=>{const tr=el('tr');
+  const c1=el('td','rname');c1.append(el('b',null,r.label),el('small',null,r.hint||''));
+  const exBtn=el('button','linkbtn','See latest messages');exBtn.type='button';const exBox=el('div','ex');exBox.hidden=true;
+  exBtn.onclick=()=>{exBox.hidden=!exBox.hidden;if(!exBox.hidden&&!exBox.dataset.loaded)loadExamples(r.key,exBox);exBtn.textContent=exBox.hidden?'See latest messages':'Hide messages'};
+  c1.append(el('div'),exBtn,exBox);
+  const c2=el('td','num');c2.textContent=c;c2.append(el('small',null,curU?pct(c,curU)+'% of unhappy':''));
+  const c3=el('td','num');c3.textContent=p;if(p||c){const d=c-p;const s=el('small',null,d===0?'same':(d>0?'▲ ':'▼ ')+Math.abs(d));if(d)s.className=d>0?'up':'down';c3.append(s)}
+  const c4=el('td');c4.append(spark(list,r.key,acts));
+  const c5=el('td');c5.append(actionsCell(r,acts));
+  tr.append(c1,c2,c3,c4,c5);body.append(tr)});
+ tb.append(body);box.append(tb)}
+function actionsCell(r,acts){const wrap=el('div','acts');
+ acts.forEach(a=>wrap.append(actionCard(a)));
+ const add=el('button','linkbtn','+ Add an action');add.type='button';add.onclick=()=>{add.hidden=true;wrap.append(actionForm(r.key,null,()=>load(),()=>{add.hidden=false}))};
+ wrap.append(add);return wrap}
+function actionCard(a){const d=el('div','act');const top=el('div');top.append(el('span','st st-'+a.status,STATUS[a.status]||a.status));d.append(top,el('b',null,a.title));
+ const bits=[];if(a.owner)bits.push('Owner: '+a.owner);if(a.started_on)bits.push('Started '+a.started_on);if(a.finished_on)bits.push('Finished '+a.finished_on);
+ if(bits.length)d.append(el('div','meta',bits.join(' · ')));if(a.notes)d.append(el('div','meta',a.notes));
+ if(a.link){const l=el('a','meta','Open link');l.href=a.link;l.target='_blank';l.rel='noopener';d.append(l)}
+ const ed=el('button','linkbtn','Edit');ed.type='button';ed.style.marginTop='4px';ed.onclick=()=>{d.replaceWith(actionForm(a.reason,a,()=>load(),()=>load()))};d.append(ed);return d}
+function actionForm(reason,a,done,cancel){const f=el('div','form');
+ const title=el('input');title.placeholder='What are we doing? e.g. Warehouse switching to double boxes';title.value=a?a.title:'';
+ const owner=el('input');owner.placeholder='Owner';owner.value=a?(a.owner||''):'';
+ const st=el('select');Object.entries(STATUS).forEach(([k,l])=>{const o=el('option',null,l);o.value=k;st.append(o)});st.value=a?a.status:'in_progress';
+ const sd=el('input');sd.type='date';sd.title='Started on';sd.value=a?(a.started_on||''):new Date().toLocaleDateString('en-CA',{timeZone:'Europe/London'});
+ const fd=el('input');fd.type='date';fd.title='Finished on';fd.value=a?(a.finished_on||''):'';
+ const notes=el('textarea');notes.placeholder='Notes (optional): what changed, what we expect to see';notes.value=a?(a.notes||''):'';
+ const link=el('input');link.placeholder='Link (optional): monday item, Slack thread, doc';link.value=a?(a.link||''):'';link.style.gridColumn='1/-1';
+ const row=el('div','row');const save=el('button','btn small','Save');save.type='button';const cx=el('button','btn ghost small','Cancel');cx.type='button';
+ const lab=(t,x)=>{const l=el('label');l.style.cssText='font-size:11.5px;color:var(--muted)';l.append(document.createTextNode(t),x);x.style.width='100%';x.style.display='block';return l};
+ row.append(save,cx);
+ if(a){const del=el('button','btn ghost small','Delete');del.type='button';del.style.marginLeft='auto';del.onclick=async()=>{if(!confirm('Delete this action?'))return;const {error}=await sb.from('cx_root_cause_actions').delete().eq('id',a.id);if(error){alert(error.message);return}done()};row.append(del)}
+ f.append(lab('Action',title),lab('Owner',owner),lab('Status',st),lab('Started',sd),lab('Finished',fd),notes,link,row);
+ cx.onclick=()=>{f.remove();cancel&&cancel()};
+ save.onclick=async()=>{if(!title.value.trim()){title.focus();return}save.disabled=true;
+  const rec={reason,title:title.value.trim(),owner:owner.value.trim()||null,status:st.value,started_on:sd.value||null,finished_on:fd.value||null,notes:notes.value.trim()||null,link:link.value.trim()||null,updated_at:new Date().toISOString()};
+  const res=a?await sb.from('cx_root_cause_actions').update(rec).eq('id',a.id):await sb.from('cx_root_cause_actions').insert(Object.assign(rec,{created_by:me}));
+  save.disabled=false;if(res.error){alert('Could not save: '+res.error.message);return}done()};
+ setTimeout(()=>title.focus(),0);return f}
+async function loadExamples(key,box){box.dataset.loaded='1';box.innerHTML='';box.append(el('div','sub','Loading…'));
+ const {data,error}=await sb.from('messages').select('id,conversation_id,body,body_en,sent_at,author,sentiment,unhappy_reason,sentiment_by').eq('direction','inbound').eq('sentiment','unhappy').eq('unhappy_reason',key).order('sent_at',{ascending:false}).limit(15);
+ box.innerHTML='';if(error){box.append(el('div','sub','Could not load: '+error.message));return}
+ if(!data.length){box.append(el('div','sub','No messages with this reason yet.'));return}
+ data.forEach(m=>{const e=el('div','e');const t=(m.body_en||m.body||'').replace(/\s+/g,' ').trim();
+  const a=el('a',null,(m.author||'Customer')+': ');a.href='/inbox/?c='+encodeURIComponent(m.conversation_id);a.style.fontWeight='700';
+  e.append(a,document.createTextNode(t.length>220?t.slice(0,217)+'…':t),el('br'),el('small',null,new Date(m.sent_at).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+' UK · labelled by '+(m.sentiment_by==='eggsy'?'Eggsy':m.sentiment_by)+' · '));
+  const s=el('select','mood');const add=(v,t)=>{const o=el('option',null,t);o.value=v;s.append(o)};add('happy','😊 Happy');add('neutral','😐 Neutral');reasons.forEach(r=>add('unhappy:'+r.key,'😠 '+r.label));s.value='unhappy:'+key;
+  s.onchange=async()=>{const [sent,reason]=s.value.split(':');s.disabled=true;const {error}=await sb.rpc('cx_set_sentiment',{p_message:m.id,p_sentiment:sent,p_reason:reason||null});s.disabled=false;if(error){alert(error.message);s.value='unhappy:'+key}};
+  e.append(s);box.append(e)})}
+function drawTurn(){const box=$('turn');box.innerHTML='';
+ const tot=turn.reduce((s,x)=>({u:s.u+x.started_unhappy,b:s.b+x.ended_better}),{u:0,b:0});
+ if(!tot.u){box.append(el('div','empty','No unhappy tickets labelled yet.'));return}
+ const p=el('p');p.style.margin='0 0 10px';p.innerHTML='';p.append(el('b',null,pct(tot.b,tot.u)+'%'),document.createTextNode(' of the '+tot.u+' tickets that started unhappy ended neutral or happy. Tickets where the customer has only written once count as not turned round yet.'));box.append(p);
+ const tb=el('table');const hr=el('tr');['Week','Started unhappy','Ended better','Not turned round (yet)'].forEach(h=>hr.append(el('th',null,h)));const th=el('thead');th.append(hr);tb.append(th);const body=el('tbody');
+ turn.slice().reverse().forEach(w=>{if(!w.started_unhappy)return;const tr=el('tr');tr.append(el('td',null,'w/c '+wkLabel(w.week)),el('td',null,String(w.started_unhappy)),el('td',null,w.ended_better+' ('+pct(w.ended_better,w.started_unhappy)+'%)'),el('td',null,String(w.still_unhappy)));body.append(tr)});
+ tb.append(body);box.append(tb)}
+</script>
+</body>
+</html>
