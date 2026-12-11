@@ -11,6 +11,7 @@ var PAGES=[
  {href:'/resolved/',label:'Resolved',icon:'✅',count:'resolved',group:'Customer tickets'},
  {href:'/email-other/',label:'Non-customer email',icon:'📨',count:'non_cs',group:'Other mail'},
  {href:'/junk/',label:'Junk',icon:'🗑️',count:'junk',group:'Other mail'},
+ {href:'/late/',label:'Late deliveries',icon:'🚚',group:'Follow-up and sending'},
  {href:'/actions/',label:'Actions',icon:'📌',count:'actions',group:'Follow-up and sending'},
  {href:'/rrr/',label:'RRR',icon:'💷',group:'Follow-up and sending'},
  {href:'/queue/',label:'Send queue',icon:'📮',count:'queue',group:'Follow-up and sending'},
