@@ -2437,10 +2437,10 @@ var pflt='';
 // Customer mood (Hatty, 11 Dec 2026): each customer message shows Eggsy's mood label; change it here if it's wrong.
 var MOOD_REASONS=null;
 async function moodReasons(){if(MOOD_REASONS)return MOOD_REASONS;const {data}=await sb.from('cx_unhappy_reasons').select('key,label,sort').order('sort');MOOD_REASONS=data||[];return MOOD_REASONS}
-function moodChip(m){const s=el('select','mood'+(m.sentiment?' m-'+m.sentiment:''));s.setAttribute('aria-label','Customer mood for this message');
- s.title=m.sentiment?('Mood set by '+(m.sentiment_by==='eggsy'?'Eggsy':m.sentiment_by)+'. Change it if it’s wrong.'):'Eggsy hasn’t labelled this message yet. You can set it.';
+function moodChip(m){const s=el('select','mood'+(m.sentiment?' m-'+m.sentiment:''));s.setAttribute('aria-label','Customer sentiment for this message');
+ s.title=m.sentiment?('Sentiment set by '+(m.sentiment_by==='eggsy'?'Eggsy':m.sentiment_by)+'. Change it if it’s wrong.'):'Eggsy hasn’t labelled this message yet. You can set it.';
  const fill=rs=>{s.innerHTML='';const add=(v,t)=>{const o=el('option',null,t);o.value=v;s.append(o)};
-  if(!m.sentiment)add('','Mood: not labelled');add('happy','😊 Happy');add('neutral','😐 Neutral');
+  if(!m.sentiment)add('','Sentiment: not labelled');add('happy','😊 Happy');add('neutral','😐 Neutral');
   rs.forEach(r=>add('unhappy:'+r.key,'😠 Unhappy · '+r.label));
   add('na','Not a customer / nothing to judge');
   s.value=m.sentiment==='unhappy'?'unhappy:'+(m.unhappy_reason||'other'):(m.sentiment||'')};
@@ -2449,8 +2449,8 @@ function moodChip(m){const s=el('select','mood'+(m.sentiment?' m-'+m.sentiment:'
  s.onclick=e=>e.stopPropagation();
  s.onchange=async()=>{const v=s.value;if(!v)return;const [sent,reason]=v.split(':');s.disabled=true;
   const {error}=await sb.rpc('cx_set_sentiment',{p_message:m.id,p_sentiment:sent,p_reason:reason||null});s.disabled=false;
-  if(error){alert('Could not change the mood: '+error.message);s.value=m.sentiment==='unhappy'?'unhappy:'+(m.unhappy_reason||'other'):(m.sentiment||'');return}
-  m.sentiment=sent;m.unhappy_reason=reason||null;m.sentiment_by='you';s.className='mood m-'+sent;s.title='Mood set by you.';const blank=s.querySelector('option[value=""]');if(blank)blank.remove()};
+  if(error){alert('Could not change the sentiment: '+error.message);s.value=m.sentiment==='unhappy'?'unhappy:'+(m.unhappy_reason||'other'):(m.sentiment||'');return}
+  m.sentiment=sent;m.unhappy_reason=reason||null;m.sentiment_by='you';s.className='mood m-'+sent;s.title='Sentiment set by you.';const blank=s.querySelector('option[value=""]');if(blank)blank.remove()};
  return s}
 const PRIO={red:{c:'#d93025',t:'Red: customer upset, or the game is late, missing, broken or wrong'},orange:{c:'#f29900',t:'Orange: order-related (order number, refund, return, delivery, address)'},yellow:{c:'#f4c20d',t:'Yellow: general enquiry'}};
 function flagIcon(p,manual){const d=PRIO[p];if(!d)return null;const sp=el('span','pflag'+(manual?' manual':''));sp.title=d.t+(manual?' (set by '+manual+')':' (automatic)');
