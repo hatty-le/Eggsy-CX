@@ -22,7 +22,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const admin = createClient(SUPABASE_URL, SERVICE_KEY);
-const VERSION = 4;
+const VERSION = 5;
 
 const cors = {
   "Access-Control-Allow-Origin": "https://eggsy-cx.vercel.app",
@@ -268,6 +268,9 @@ async function customerTicket(c: { order_number: string; email: string; shipped_
 
 // Opens the red ticket with the note and the held heads-up draft. Returns the conversation id.
 async function openTicket(c: Candidate) {
+  // Safe to repeat: if a run was cut off after opening this ticket, reuse it.
+  const { data: existing } = await admin.from("conversations").select("id").eq("external_id", `late-parcel:${c.fulfillment_id}`).limit(1);
+  if (existing?.length) return existing[0].id as string;
   const now = new Date().toISOString();
   const { data: conv, error } = await admin.from("conversations").insert({
     origin: "email_hey",
@@ -358,7 +361,7 @@ Deno.serve(async (req) => {
   const now = new Date();
   const nowIso = now.toISOString();
   // Orders are read in slices of order date (days ago), so each call stays well inside the time limit.
-  // The morning job calls three slices: 0-7, 7-14 and 14-28.
+  // The morning job calls four slices: 0-7, 7-11, 11-15 and 15-28.
   const fromDays = Math.max(0, Number(body.from_days ?? 0));
   const toDays = Math.max(fromDays + 1, Number(body.to_days ?? maxAge + 7));
   const iso = (d: number) => new Date(now.getTime() - d * 864e5).toISOString().slice(0, 10);
@@ -393,17 +396,17 @@ Deno.serve(async (req) => {
   } while (after && pages < 60);
 
   const results: any[] = [];
-  let created = 0;
+  let created = 0, reserved = 0;
   const tally: Record<string, number> = { new_watching: 0, new_ticket: 0, new_in_touch: 0, watching_to_ticket: 0, updated: 0, delivered: deliveredRows.length, closed_left_alone: 0, run_limit: 0 };
-  for (const c of found) {
+  const handle = async (c: Candidate) => {
     const row = byFul.get(c.fulfillment_id);
-    if (row && (row.status === "closed" || row.status === "delivered")) { tally.closed_left_alone++; continue; }
+    if (row && (row.status === "closed" || row.status === "delivered")) { tally.closed_left_alone++; return; }
     const fields = trackerFields(c, nowIso);
     // Already has a ticket (this parcel, or another parcel on the same order): just refresh the tracking.
     const orderTicket = (byOrder.get(c.order_id) || []).find((r: any) => r.conversation_id);
     if (row && (row.status === "ticket" || row.status === "in_touch")) {
       if (mode === "run") await admin.from("cx_late_parcels").update(fields).eq("id", row.id);
-      tally.updated++; continue;
+      tally.updated++; return;
     }
     const inTouch = orderTicket ? null : await customerTicket(c);
     const linked = orderTicket?.conversation_id || inTouch;
@@ -411,8 +414,8 @@ Deno.serve(async (req) => {
     let status: string, convId: string | null = linked || null, outcome: string;
     if (linked) { status = orderTicket && orderTicket.status !== "in_touch" ? "ticket" : "in_touch"; outcome = inTouch ? "customer_in_touch" : "order_has_ticket"; }
     else if (needsTicket && c.email) {
-      if (created >= maxNew) { status = "watching"; outcome = "run_limit"; tally.run_limit++; }
-      else { status = "ticket"; outcome = row ? "watching_to_ticket" : "new_ticket"; }
+      if (reserved >= maxNew) { status = "watching"; outcome = "run_limit"; tally.run_limit++; }
+      else { reserved++; status = "ticket"; outcome = row ? "watching_to_ticket" : "new_ticket"; }
     } else { status = "watching"; outcome = needsTicket ? "no_email" : "watching"; }
 
     if (mode === "preview") { results.push({ order: c.order_name, outcome, status, days_late: c.days_late, reason: c.reason, display: c.display_status, carrier: c.carrier, country: c.country }); }
@@ -421,17 +424,20 @@ Deno.serve(async (req) => {
         if (status === "ticket" && !convId) { convId = await openTicket(c); created++; }
         const rec: any = { ...fields, status, conversation_id: convId };
         if (status === "ticket" && outcome !== "order_has_ticket") rec.ticket_opened_at = nowIso;
-        if (row) await admin.from("cx_late_parcels").update(rec).eq("id", row.id);
-        else await admin.from("cx_late_parcels").insert({ ...rec, flagged_at: nowIso });
+        const w = row ? await admin.from("cx_late_parcels").update(rec).eq("id", row.id)
+          : await admin.from("cx_late_parcels").upsert({ ...rec, flagged_at: nowIso }, { onConflict: "fulfillment_id" });
+        if (w.error) throw new Error("tracker: " + w.error.message);
         results.push({ order: c.order_name, outcome, status, conversation_id: convId });
-      } catch (e) { results.push({ order: c.order_name, error: e instanceof Error ? e.message : String(e) }); continue; }
+      } catch (e) { results.push({ order: c.order_name, error: e instanceof Error ? e.message : String(e) }); return; }
     }
     if (outcome === "watching_to_ticket") tally.watching_to_ticket++;
     else if (row) tally.updated++;
     else if (status === "ticket") tally.new_ticket++;
     else if (status === "in_touch") tally.new_in_touch++;
     else tally.new_watching++;
-  }
+    };
+  // Six at a time, so a busy morning stays inside the function time limit.
+  for (let k = 0; k < found.length; k += 6) await Promise.all(found.slice(k, k + 6).map(handle));
   if (mode === "run") for (const d of deliveredRows) await admin.from("cx_late_parcels").update({ status: "delivered", delivered_at: d.at, last_checked_at: nowIso }).eq("id", d.id);
 
   const summary = {
