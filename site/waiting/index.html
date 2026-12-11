@@ -91,6 +91,8 @@ button.chip{font:inherit;font-size:13px;color:inherit}
 .item .line1{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .item .when{font-size:12.5px;color:var(--muted);white-space:nowrap}
 .flagbar .chip{display:inline-flex;align-items:center;gap:4px}.flagbar .pflag svg{width:14px;height:14px}
+.mood{font:inherit;font-size:11.5px;font-weight:600;border:1px solid var(--line,#e5dcc4);border-radius:999px;padding:1px 6px;margin-left:8px;background:#fff;color:#555;width:auto;max-width:230px;cursor:pointer}
+.mood.m-happy{background:#e3f6ea;color:#1d5c3a;border-color:#bfe5cd}.mood.m-unhappy{background:#fde4e1;color:#8a1c14;border-color:#f3bdb6}.mood.m-neutral{background:#f1efe9}
 .item .rt{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
 .pflag{display:inline-flex;align-items:center;line-height:0}.pflag svg{width:15px;height:15px}
 .pflag.manual svg{filter:drop-shadow(0 0 0 #0000)}.pflagsel{display:inline-flex;gap:2px;align-items:center;border:1px solid var(--line,#ddd);border-radius:8px;padding:2px 4px}
@@ -2432,6 +2434,24 @@ function visible(){const q=$('q').value.trim().toLowerCase();
  return v}
 // Priority flags (Hatty, 7 Dec 2026): red = upset or late/missing/broken, orange = order-related, yellow = general enquiry.
 var pflt='';
+// Customer mood (Hatty, 11 Dec 2026): each customer message shows Eggsy's mood label; change it here if it's wrong.
+var MOOD_REASONS=null;
+async function moodReasons(){if(MOOD_REASONS)return MOOD_REASONS;const {data}=await sb.from('cx_unhappy_reasons').select('key,label,sort').order('sort');MOOD_REASONS=data||[];return MOOD_REASONS}
+function moodChip(m){const s=el('select','mood'+(m.sentiment?' m-'+m.sentiment:''));s.setAttribute('aria-label','Customer mood for this message');
+ s.title=m.sentiment?('Mood set by '+(m.sentiment_by==='eggsy'?'Eggsy':m.sentiment_by)+'. Change it if it’s wrong.'):'Eggsy hasn’t labelled this message yet. You can set it.';
+ const fill=rs=>{s.innerHTML='';const add=(v,t)=>{const o=el('option',null,t);o.value=v;s.append(o)};
+  if(!m.sentiment)add('','Mood: not labelled');add('happy','😊 Happy');add('neutral','😐 Neutral');
+  rs.forEach(r=>add('unhappy:'+r.key,'😠 Unhappy · '+r.label));
+  add('na','Not a customer / nothing to judge');
+  s.value=m.sentiment==='unhappy'?'unhappy:'+(m.unhappy_reason||'other'):(m.sentiment||'')};
+ fill(MOOD_REASONS||[{key:m.unhappy_reason||'other',label:m.unhappy_reason||'Other'}]);
+ moodReasons().then(fill);
+ s.onclick=e=>e.stopPropagation();
+ s.onchange=async()=>{const v=s.value;if(!v)return;const [sent,reason]=v.split(':');s.disabled=true;
+  const {error}=await sb.rpc('cx_set_sentiment',{p_message:m.id,p_sentiment:sent,p_reason:reason||null});s.disabled=false;
+  if(error){alert('Could not change the mood: '+error.message);s.value=m.sentiment==='unhappy'?'unhappy:'+(m.unhappy_reason||'other'):(m.sentiment||'');return}
+  m.sentiment=sent;m.unhappy_reason=reason||null;m.sentiment_by='you';s.className='mood m-'+sent;s.title='Mood set by you.';const blank=s.querySelector('option[value=""]');if(blank)blank.remove()};
+ return s}
 const PRIO={red:{c:'#d93025',t:'Red: customer upset, or the game is late, missing, broken or wrong'},orange:{c:'#f29900',t:'Orange: order-related (order number, refund, return, delivery, address)'},yellow:{c:'#f4c20d',t:'Yellow: general enquiry'}};
 function flagIcon(p,manual){const d=PRIO[p];if(!d)return null;const sp=el('span','pflag'+(manual?' manual':''));sp.title=d.t+(manual?' (set by '+manual+')':' (automatic)');
  sp.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="'+d.c+'" d="M5 21V4h9l.4 2H20v10h-7l-.4-2H7v7z"/></svg>';return sp}
@@ -2690,7 +2710,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  const compHost=el('div');main.append(compHost);
  if(!String(c.origin).startsWith('tiktok'))main.append(actHost);else side.append(actHost);
  const linked=c.order_number?otherConvs(c).filter(x=>x.origin===c.origin&&(x.order_number||'').trim()===c.order_number.trim()):[];
- const cols='id,conversation_id,direction,author,body,sent_at,language,body_en,external_id,body_raw,platform_sent_at';
+ const cols='id,conversation_id,direction,author,body,sent_at,language,body_en,external_id,body_raw,platform_sent_at,sentiment,unhappy_reason,sentiment_by';
  let mr=await sb.from('messages').select(cols).in('conversation_id',[id,...linked.map(x=>x.id)]).order('sent_at',{ascending:true});
  if(mr.error)mr=await sb.from('messages').select('id,conversation_id,direction,author,body,sent_at,language,body_en,external_id').in('conversation_id',[id,...linked.map(x=>x.id)]).order('sent_at',{ascending:true});
  c._holdingOffer='';
@@ -2732,13 +2752,14 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
   if(style==='bubble'){const [who,role]=whoLine(m,k,c.origin);const b=el('div','bubble '+(k==='team'||k==='platform'?'outbound '+k:k==='internal'?'internal':k==='inbound'?'inbound':'outbound'));
    const by=el('div','by');by.append(el('b',null,who),el('span','role',role),document.createTextNode(' · '+when));
    if(m.conversation_id&&m.conversation_id!==id)by.append(el('span','ltag','Other thread'));
+   if(m.direction==='inbound')by.append(moodChip(m));
    const txt=el('div');txt.dataset.body='1';txt.textContent=cleanBody(m.body);b.append(by,txt);fullToggle(b,m);addEnglish(b,m);
    const lq=byMsg[m.id];if(lq){if(lq.status==='failed')by.append(el('span','badge b-failed','Not delivered'));else by.append(el('span','badge b-sent',lq.send_route==='email'?'Sent by email ✓':'Sent from Eggsy CX'))}
    if(lq)sentExtras(b,lq,c,ticketAtts);if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(b,m.external_id);
    msgHost.append(b);return}
   const card=el('div','mailcard'+(m.direction==='inbound'?'':' out'));
   const mh=el('div','mh');const who=m.direction==='inbound'?(m.author||c.customer_name||'Customer'):(m.author||'Lucky Egg');
-  mh.append(el('b',null,who),el('span',null,when+' UK'));card.append(mh);
+  mh.append(el('b',null,who),el('span',null,when+' UK'));if(m.direction==='inbound')mh.append(moodChip(m));card.append(mh);
   const mb=el('div','mb');mb.textContent=cleanBody(m.body)||'';card.append(mb);fullToggle(card,m);addEnglish(card,m);
   const lq=byMsg[m.id];if(lq)sentExtras(card,lq,c,ticketAtts);
   if(m.direction==='inbound'&&/^gmail:/.test(m.external_id||''))showAttachments(card,m.external_id);
