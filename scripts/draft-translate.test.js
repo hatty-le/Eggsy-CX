@@ -131,9 +131,18 @@ const en = D.createReplyTranslation({lang: 'en', name: 'Kim', order: ''});
 en.reset({english: 'Hi Kim,\n\nthanks.\n\n' + EN_SIGN, foreign: '', foreignFor: ''});
 assert.strictEqual(en.setEnglish('Hi Kim,\n\nthanks.\n\n' + EN_SIGN).action, 'idle');
 
+// A saved translation that the database rejected must be asked for again, not left as sendable.
+const again = D.createReplyTranslation({lang: 'de', name: 'Kim', order: ''});
+again.reset(pair);
+const redo = again.forceRetranslate();
+assert.strictEqual(redo.action, 'translate');
+assert.strictEqual(again.snapshot().canQueue, false);
+assert.ok(redo.text.indexOf('thank you') >= 0);
+assert.strictEqual(again.forceRetranslate().action, 'translate');
+
 const fs = require('fs');
 const path = require('path');
-['inbox', 'waiting', 'junk', 'resolved'].forEach(function (page) {
+['inbox', 'waiting', 'junk', 'resolved', 'missed', 'email-other'].forEach(function (page) {
   const html = fs.readFileSync(path.join(__dirname, '../site', page, 'index.html'), 'utf8');
   assert.ok(html.indexOf('reply-foreign') >= 0, page + ' shows the foreign reply');
   assert.ok(html.indexOf('aria-readonly') >= 0, page + ' foreign box is read-only');
@@ -141,6 +150,10 @@ const path = require('path');
   assert.ok(html.indexOf('englishSource') >= 0, page + ' marks the editor as the English source');
   assert.ok(html.indexOf('cx_store_draft_translation') >= 0, page + ' stores the translation with the English');
   assert.ok(html.indexOf('sendBody=s.foreign') >= 0, page + ' queues the translation');
+  assert.ok(html.indexOf('persistPair') >= 0, page + ' saves the translation only after the English is stored');
+  assert.ok(html.indexOf('scheduleTranslation') >= 0, page + ' asks DeepL again when the English changes');
+  assert.ok(html.indexOf('forceRetranslate') >= 0, page + ' does not leave a rejected translation as sendable');
+  assert.ok(html.indexOf('cancelReasonText') >= 0, page + ' shows why a reply was cancelled');
 });
 
 console.log('draft-translate tests passed');
