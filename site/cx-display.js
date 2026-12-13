@@ -649,6 +649,27 @@
         error = message || 'Could not translate.';
         emit();
         return true;
+      },
+      // The English in the box is unchanged, but its saved translation was rejected.
+      // Drop the pair so the next step asks DeepL again instead of treating it as current.
+      forceRetranslate: function () {
+        if (!lang || lang === 'en') return {action: 'idle'};
+        foreignFor = '';
+        error = '';
+        status = draftStatus(english, foreign, foreignFor);
+        emit();
+        var canned = known(english);
+        if (canned) {
+          foreign = canned;
+          foreignFor = normalizeDraft(english);
+          status = draftStatus(english, foreign, foreignFor);
+          emit();
+          return {action: 'ready', english: normalizeDraft(english), foreign: foreign};
+        }
+        if (status !== 'stale') return {action: 'idle'};
+        var req = translationRequestText(english);
+        if (!req) return {action: 'idle'};
+        return {action: 'translate', english: normalizeDraft(english), text: req, target: lang};
       }
     };
     return api;
@@ -773,6 +794,125 @@
     return null;
   }
 
+  function trackingWillFollow(lang) {
+    var L = langCode(lang);
+    var sentences = {
+      en: "We'll send the tracking number as soon as it's on its way.",
+      de: 'Die Sendungsnummer schicken wir Ihnen, sobald das Paket unterwegs ist.',
+      fr: 'Nous vous enverrons le numéro de suivi dès que le colis sera en route.',
+      es: 'Le enviaremos el número de seguimiento en cuanto el paquete esté en camino.',
+      it: 'Le invieremo il numero di tracciamento non appena il pacco sarà in viaggio.',
+      nl: 'We sturen u het trackingnummer zodra het pakket onderweg is.'
+    };
+    return sentences[L] || sentences.en;
+  }
+
+  var TRACK_FOLLOW = /as soon as|sobald|dès que|des que|en cuanto|non appena|zodra|will follow/i;
+  var TRACK_BRACKET = /\[[^\]]*(tracking number|sendungsnummer|num[eé]ro de suivi|n[uú]mero de seguimiento|numero di tracciamento|trackingnummer|carrier and tracking)[^\]]*\]/i;
+  var TRACK_LABEL = 'tracking number|sendungsnummer|num[eé]ro de suivi|n[uú]mero de seguimiento|numero di tracciamento|trackingnummer';
+  var TRACK_FILL = new RegExp(TRACK_LABEL + '|carrier and tracking', 'i');
+  var TRACK_KEEP_NOTE = /refund|approve|\bhatty\b|must decide|do not promise|don't promise/i;
+  var TRACK_CODE = new RegExp('(' + TRACK_LABEL + ')\\s*(is\\s*|:\\s*)?(NUMBER|TBA|TBC|N/?A|X{4,}|0{4,}|[A-Za-z0-9][A-Za-z0-9-]{7,})?', 'gi');
+
+  function knownTrackingSet(numbers) {
+    var set = {};
+    (numbers || []).forEach(function (n) {
+      var t = String(n || '').replace(/\s+/g, '').toUpperCase();
+      if (t) set[t] = true;
+    });
+    return set;
+  }
+
+  function isTrackingFillNote(note) {
+    return TRACK_FILL.test(String(note || '')) && !TRACK_KEEP_NOTE.test(String(note || ''));
+  }
+
+  function splitLeadingNotes(text) {
+    var rest = String(text || '');
+    var notes = [];
+    var m;
+    while ((m = rest.match(/^\s*\[([^\[\]]*)\]\s*/))) {
+      notes.push(m[1]);
+      rest = rest.slice(m[0].length);
+    }
+    return {notes: notes, rest: rest.replace(/^\s+/, '')};
+  }
+
+  function sentenceClaimsUnknownTracking(sentence, known) {
+    if (TRACK_FOLLOW.test(sentence)) return false;
+    if (TRACK_BRACKET.test(sentence)) return true;
+    TRACK_CODE.lastIndex = 0;
+    var m;
+    var unknown = false;
+    while ((m = TRACK_CODE.exec(sentence))) {
+      var token = m[3] || '';
+      if (!token) {
+        if (m[2]) unknown = true;
+        continue;
+      }
+      if (/^(NUMBER|TBA|TBC|NA|N\/A|X{4,}|0{4,})$/i.test(token)) {
+        unknown = true;
+        continue;
+      }
+      // A tracking code has a digit. Ordinary words ("tomorrow") do not.
+      if (!/\d/.test(token)) continue;
+      if (!known[token.replace(/\s+/g, '').toUpperCase()]) unknown = true;
+    }
+    return unknown;
+  }
+
+  // A replacement with no tracking number must not be described with a blank,
+  // placeholder, or made-up number. Real numbers passed in are left as written.
+  function scrubReplacementTracking(text, lang, knownNumbers) {
+    var known = knownTrackingSet(knownNumbers);
+    var follow = trackingWillFollow(lang);
+    var parts = splitLeadingNotes(text);
+    var kept = parts.notes.filter(function (n) { return !isTrackingFillNote(n); });
+    var src = parts.rest;
+    var prefix = kept.map(function (n) { return '[' + n + ']'; }).join('\n\n');
+    if (!String(src || '').trim()) return prefix ? (prefix + '\n\n' + follow) : follow;
+    var lines = src.split(/(\n+)/);
+    var out = lines.map(function (part) {
+      if (/^\n+$/.test(part)) return part;
+      var bits = part.split(/(\.\s+)/);
+      return bits.map(function (bit) {
+        if (/^\.\s+$/.test(bit)) return bit;
+        if (!sentenceClaimsUnknownTracking(bit, known)) return bit;
+        return follow;
+      }).join('');
+    }).join('');
+    out = out.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+    if (!out) out = follow;
+    return prefix ? (prefix + '\n\n' + out) : out;
+  }
+
+  function plainCancelReason(raw) {
+    var s = String(raw || '').replace(/\s+/g, ' ').trim();
+    s = s.replace(/^eggsy[^:]{0,40}:\s*/i, '');
+    // "Cancelled 11 Dec 08:44 UK: …" and "Cancelled 19:45 UK 11 Dec: …" both keep the words after the last colon.
+    s = s.replace(/^cancelled\b.*:\s*/i, '');
+    s = s.replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  function cancelledByIsReason(by) {
+    if (!by || /@/.test(by)) return false;
+    if (/^(close|eggsy|eggsy-drafts|eggsy-poster|eggsy-post-routine|eggsy-auto|eggsy-stale-redraft)$/i.test(by)) return false;
+    return /already|answered|replied|customer|wrote|superseded|closed|native|seller|tiktok|replaced|duplicate|not sent|not posted/i.test(by) || by.length > 24;
+  }
+
+  // The poster records why a queued reply was cancelled on send_error, email_note, or cancelled_by.
+  function cancelReasonText(q) {
+    q = q || {};
+    var err = String(q.send_error || '').replace(/\s+/g, ' ').trim();
+    var note = String(q.email_note || '').replace(/\s+/g, ' ').trim();
+    var by = String(q.cancelled_by || '').replace(/\s+/g, ' ').trim();
+    var raw = err || note;
+    if (!raw && cancelledByIsReason(by)) raw = by;
+    return plainCancelReason(raw);
+  }
+
   root.EggsyDisplay = {
     splitDraft: splitDraft,
     tiktokCustomerAt: tiktokCustomerAt,
@@ -805,6 +945,9 @@
     holdingForeign: holdingForeign,
     bootForeignDraft: bootForeignDraft,
     createReplyTranslation: createReplyTranslation,
+    trackingWillFollow: trackingWillFollow,
+    scrubReplacementTracking: scrubReplacementTracking,
+    cancelReasonText: cancelReasonText,
     vatFromGross: vatFromGross,
     formatMoney: formatMoney,
     invoicePlatformLabel: invoicePlatformLabel,
