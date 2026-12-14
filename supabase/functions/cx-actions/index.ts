@@ -1,3 +1,4 @@
+// cx-actions v25 (14 Dec 2026, Hatty): replacement orders never carry a Shopify order note or instructions. A note puts the order on hold at The Finishing Line (Tenevo Resolution Centre) until someone approves it. Website and spare-part replacements now match the marketplace rule.
 // cx-actions v24 (13 Dec 2026): refresh_tracking reads every replacement with a Shopify order id and no tracking number (done or created, not cancelled or failed), newest first. It stores tracking_number, tracking_company and tracking_url when Shopify has a fulfilment. A replacement with no fulfilment 48 hours after it was placed is flagged once on the ticket. Nothing is sent to the customer. Shopify is read, not written, by this sync. TFL completion no longer records a null tracking number.
 // cx-actions v23 (11 Dec 2026, Eggsy, Hatty 13:01 UK t956u): exception to the 12:26 no-Shopify rule. Marketplace remedies (TikTok, Amazon, Walmart-excluded, Facebook/Instagram marketplace) routed to The Finishing Line (GB/EU ship-to) are placed as £0 Shopify orders fulfilled by TFL: new hook action tfl_order (RRR runner) and the staff replacement button now accepts marketplace tickets for GB/EU. US / Forceget marketplace orders are still refused. No order note, address never stored.
 // cx-actions v22 (11 Dec 2026, Eggsy, Hatty 12:26 UK): no Shopify order for a non-Shopify (marketplace) ticket, ever. Marketplace spare parts go to the RRR remedy routine (Amazon MCF, else TFL/Forceget); the staff Shopify replacement refuses marketplace tickets.
@@ -693,17 +694,10 @@ async function previewOrCreateReplacement(body: Record<string, unknown>, staff: 
     return json({ ok: false, error: "A full shipping address is needed (line, city, postcode and country)." }, 400);
   }
   const retail = items.reduce((s, it) => s + (parseFloat(it.price || "0") || 0) * (it.quantity || 1), 0);
-  // Marketplace replacements carry extra tags so they can be filtered out of sales reporting, and NO order note
-  // (an order with a note goes on hold in Tenevo's Resolution Centre at TFL).
+  // Marketplace replacements carry extra tags so they can be filtered out of sales reporting.
   const tags = isShopTicket ? ["eggsy-replacement", `cx-${conversationId}`] : ["eggsy-replacement", "marketplace-replacement", mChannel, `cx-${conversationId}`];
-  const note = isShopTicket ? [
-    "Eggsy CX replacement",
-    `ticket https://eggsy-cx.vercel.app/inbox/?c=${conversationId}`,
-    conv.origin ? `channel ${conv.origin}` : "",
-    conv.order_number ? `original order ${conv.order_number}` : "",
-    reason ? `reason: ${reason}` : "",
-    `created by ${staff.email}`,
-  ].filter(Boolean).join(" · ") : "";
+  // NO order note on any replacement (Hatty 14 Dec 2026): an order carrying a note/instructions is put on hold by TFL (Tenevo Resolution Centre) until someone approves it.
+  const note = "";
   // Normal product line (keeps the SKU the 3PL picks by) with its price overridden to 0, not a 100% discount,
   // so the replacement doesn't inflate gross sales or discounts in Shopify reporting (Harry, agreed by Hatty 7 Dec 2026).
   const lineItems = items.map((it) => ({
@@ -712,7 +706,6 @@ async function previewOrCreateReplacement(body: Record<string, unknown>, staff: 
     priceOverride: { amount: "0.00", currencyCode: "GBP" },
   }));
   const draftInput = {
-    ...(note ? { note } : {}),
     tags,
     taxExempt: true,
     useCustomerDefaultAddress: false,
@@ -737,7 +730,7 @@ async function previewOrCreateReplacement(body: Record<string, unknown>, staff: 
 
   const auth = await shopifyTokens.get();
   if (!auth.token) {
-    const notConfigured = "Shopify Admin API is not connected to Eggsy CX yet, so a live order was not created. You can create the £0 order in Shopify Admin with these tags and this note, then record the order number here.";
+    const notConfigured = "Shopify Admin API is not connected to Eggsy CX yet, so a live order was not created. You can create the £0 order in Shopify Admin with these tags and no order note, then record the order number here.";
     return json({
       ok: false,
       error: auth.error || "not_configured",
@@ -1189,16 +1182,10 @@ async function sparePartOne(cfg: SpareCfg, conversationId: string, opts: { addre
 
   if (!(await isShopifyTicket(conv))) return { conversation_id: conversationId, draft_id: draft.id, result: "refused", error: NO_SHOPIFY_MSG };
   const tags = ["eggsy-replacement", "spare-part-replacement", "eggsy-cx", `cx-${conversationId}`];
-  const note = [
-    "Eggsy CX spare-part replacement (automatic)",
-    `ticket https://eggsy-cx.vercel.app/inbox/?c=${conversationId}`,
-    `channel ${conv.origin}${conv.shop ? " " + conv.shop : ""}`,
-    srcOrder ? `original order ${srcOrder}` : "original order unknown",
-    `part ${sku} × ${qty}`,
-    `reason: ${reason.replace(/_/g, " ")}${truthy(sp.troubleshooting_done) ? " (SD card reinserted, still broken)" : ""}`,
-  ].join(" · ");
+  // NO order note on any replacement (Hatty 14 Dec 2026): an order carrying a note/instructions is put on hold by TFL (Tenevo Resolution Centre) until someone approves it.
+  const note = "";
   const draftInput = {
-    note, tags, taxExempt: true, useCustomerDefaultAddress: false,
+    tags, taxExempt: true, useCustomerDefaultAddress: false,
     shippingAddress: address, billingAddress: address,
     lineItems: [{ variantId: part.variant_id, quantity: qty, priceOverride: { amount: "0.00", currencyCode: "GBP" } }],
     shippingLine: { title: "Replacement — no charge", price: "0.00" },
