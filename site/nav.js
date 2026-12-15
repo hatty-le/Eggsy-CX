@@ -74,7 +74,9 @@ function mount(){var b=document.body;b.insertBefore(shade,b.firstChild);b.insert
 if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount);
 var KEY='eggsy_return';
 var countSb=null,countTimer=null;
-function setCounts(c){Object.keys(badges).forEach(function(k){badges[k].textContent=(c&&c[k]!=null)?String(c[k]):''})}
+function setCounts(c){Object.keys(badges).forEach(function(k){badges[k].textContent=(c&&c[k]!=null)?String(c[k]):''});
+ // Installed app: show the Inbox count on the app icon (Windows, Mac, Android, iPhone with notifications allowed).
+ try{if(c&&'setAppBadge' in navigator){var n=Number(c.inbox)||0;(n?navigator.setAppBadge(n):navigator.clearAppBadge()).catch(function(){})}}catch(e){}}
 // Inbox / Waiting / Resolved counts come from the staff-only cx_bucket_counts() function (RLS applies).
 function refreshCounts(){if(!countSb||document.hidden)return Promise.resolve();return countSb.rpc('cx_bucket_counts').then(function(r){if(r&&!r.error)setCounts(r.data)},function(){})}
 window.EggsyNav={
@@ -130,3 +132,6 @@ window.EggsyAuth={
  reject:function(sb,email,setMsg){return sb.auth.signOut().then(function(){setMsg('You signed in as '+email+', which is not an @luckyegg.co Google account, so you have been signed out. Press "Log in with Google" and pick your @luckyegg.co account.',true)})}
 };
 })();
+
+// Installable app: register the service worker (network-first, offline page only).
+if('serviceWorker' in navigator&&location.protocol==='https:'){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}
