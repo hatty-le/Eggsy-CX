@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#FFC83D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Eggsy">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+
+<title>TikTok Shop API · Eggsy CX</title>
+<style>
+:root{--yolk:#FFC83D;--ink:#1d1b26;--muted:#6b6878;--bg:#FFF9EC;--card:#fff;--line:#eadfc4;--red:#d93025;--green:#1d7a46;--amber:#9a6b00}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;gap:12px;flex-wrap:wrap}
+.ptitle{margin:0;font-size:22px}
+.btn{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:600;text-decoration:none;cursor:pointer;font-size:13px;display:inline-block;white-space:nowrap}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:default}
+.card{background:var(--card);border-radius:18px;box-shadow:0 2px 10px rgba(0,0,0,.05);padding:18px 20px;margin-bottom:16px}
+#auth{max-width:420px;margin:60px auto;padding:28px;text-align:center}
+#auth h1{margin:0 0 8px}#auth p{color:var(--muted)}
+.msg{font-size:14px;color:var(--muted);min-height:20px}
+#app{display:none;max-width:1250px;margin:0 auto;padding:0 24px 24px}
+.intro{color:var(--muted);font-size:14px;margin:0 0 14px;line-height:1.5}
+h2{font-size:16px;margin:0 0 12px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 8px;border-bottom:1px solid #f3ecd9;vertical-align:top}
+td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.st{display:inline-block;font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 9px;white-space:nowrap}
+.s-ok{background:#d7f2e3;color:#1d5c3a}.s-bad{background:#fde0dd;color:#a5221a}.s-part{background:#FFF1C2;color:#7a5a00}.s-off{background:#eee;color:#666}
+.shops{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.shop{border:1px solid var(--line);border-radius:14px;padding:14px;background:#fffdf7}
+.shop h3{margin:0 0 6px;font-size:15px}
+.shop .line{font-size:13px;margin:4px 0;color:var(--ink)}
+.shop .why{font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.45}
+.shop .btn{margin-top:10px}
+.layout{display:grid;grid-template-columns:minmax(320px,1fr) 1.2fr;gap:16px;align-items:start}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:13px}
+select,input{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:10px;padding:6px 9px;background:#fff}
+.chat{padding:9px 10px;border-bottom:1px solid #f3ecd9;cursor:pointer;border-radius:10px}
+.chat:hover{background:#fff7e0}.chat.on{background:#FFF1C2}
+.chat b{font-size:14px}.chat .meta{font-size:12px;color:var(--muted);margin-top:2px}
+.tag{display:inline-block;font-size:10.5px;font-weight:700;border-radius:999px;padding:0 7px;margin-left:6px;vertical-align:middle}
+.t-buyer{background:#e3ecfb;color:#244a8f}.t-unread{background:#fde0dd;color:#a5221a}.t-in{background:#d7f2e3;color:#1d5c3a}
+#chats{max-height:640px;overflow:auto}
+#thread{max-height:700px;overflow:auto}
+.bub{max-width:85%;margin:8px 0;padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
+.b-BUYER{background:#fff;border:1px solid var(--line)}
+.b-SHOP{background:#FFF1C2;margin-left:auto}
+.b-ROBOT,.b-SYSTEM{background:#f3f1f7;color:#555;font-size:12.5px;margin-left:auto;margin-right:auto;max-width:90%}
+.bub .who{font-size:11px;font-weight:700;color:var(--muted);margin-bottom:3px;white-space:normal}
+.empty{color:var(--muted);text-align:center;padding:30px 20px;line-height:1.5}
+.note{background:#fff7e0;border-radius:12px;padding:10px 12px;font-size:13px;color:#7a5a00;margin-bottom:12px;line-height:1.5}
+@media (max-width:900px){#app{padding:0 12px 12px}.shops,.layout{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<header><h1 class="ptitle">TikTok Shop API</h1><button class="btn ghost" id="refresh" type="button">Refresh</button></header>
+
+<section id="auth" class="card">
+ <h1>TikTok Shop API</h1>
+ <p>Log in with your <b>@luckyegg.co</b> Google account.</p>
+ <div id="gsign" style="margin:16px 0 6px"></div>
+ <p class="msg" id="amsg" role="status"></p>
+</section>
+
+<main id="app">
+ <p class="intro">What Eggsy can do through TikTok Shop's own API, and the buyer chats it has read so far. This page only reads: it never sends a message or changes anything on TikTok.</p>
+
+ <section class="card">
+  <h2>Shops</h2>
+  <div class="shops" id="shops"><div class="empty">Checking the connection with TikTok…</div></div>
+ </section>
+
+ <section class="card">
+  <h2>What it does today</h2>
+  <table id="caps"></table>
+ </section>
+
+ <section class="card">
+  <h2>Chats read through the API</h2>
+  <div class="note" id="gapnote" hidden></div>
+  <div class="layout">
+   <div>
+    <div class="tools">
+     <select id="shopf"><option value="">All shops</option><option value="us">TikTok US</option><option value="global">TikTok UK</option></select>
+     <label><input type="checkbox" id="buyeronly"> Only chats with a customer message</label>
+     <input id="q" type="search" placeholder="Search buyer name">
+    </div>
+    <div id="chats"><div class="empty">Loading…</div></div>
+   </div>
+   <div id="thread" class="card" style="box-shadow:none;border:1px solid var(--line);margin:0"><div class="empty">Pick a chat to read it.</div></div>
+  </div>
+ </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
+const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
+const $=id=>document.getElementById(id);
+const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
+const okEmail=EggsyAuth.okEmail;
+const setMsg=(t,bad)=>{$('amsg').textContent=t;$('amsg').style.color=bad?'#b3261e':''};
+EggsyAuth.button($('gsign'),sb,setMsg);
+sb.auth.onAuthStateChange((_e,session)=>render(session));
+EggsyAuth.handleRedirect(sb,setMsg).then(()=>sb.auth.getSession()).then(({data})=>render(data.session));
+let started=false,chats=[],buyerSet=new Set(),sel=null,status=null;
+function render(session){
+ const email=session&&session.user&&session.user.email;
+ if(!email){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;return}
+ if(!okEmail(email)){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;EggsyAuth.reject(sb,email,setMsg);return}
+ EggsyNav.setUser(email,()=>sb.auth.signOut(),sb);EggsyNav.takeReturn();
+ $('auth').style.display='none';$('app').style.display='block';
+ if(!started){started=true;setup();load()}
+}
+const SHOPNAME={us:'TikTok US',global:'TikTok UK'};
+const when=d=>d?new Date(d).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+async function call(payload){
+ const {data:{session}}=await sb.auth.getSession();if(!session)throw new Error('Signed out');
+ const r=await fetch(SUPABASE_URL+'/functions/v1/tiktok-shop',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY},body:JSON.stringify(payload)});
+ return r.json().catch(()=>({ok:false,error:'bad_response'}));
+}
+function setup(){
+ $('refresh').onclick=load;
+ $('shopf').onchange=drawChats;$('buyeronly').onchange=drawChats;$('q').oninput=drawChats;
+}
+async function load(){
+ loadStatus();
+ await loadChats();
+}
+async function loadStatus(){
+ let res;try{res=await call({action:'cs_status',probe:true})}catch(e){res={ok:false,error:e.message}}
+ status=res;drawShops();drawCaps();
+}
+function shopState(origin){
+ const s=status&&status.shops&&status.shops[origin];
+ if(!s)return {cls:'s-off',label:'Unknown',why:status&&status.error?('Could not check: '+status.error):''};
+ if(!s.keys)return {cls:'s-off',label:'Not set up',why:'No app keys saved for this region.'};
+ if(!s.connected)return {cls:'s-off',label:'Not connected',why:'The shop has not been authorised yet.'};
+ const cs=s.customer_service||{};
+ if(cs.ok)return {cls:'s-ok',label:'Connected, chats readable',why:''};
+ if(String(cs.tiktok_code)==='105005')return {cls:'s-part',label:'Connected, chats blocked',why:'TikTok says the access token is missing the Customer Service permission. The app needs that permission added and the shop reauthorised (asked Curren).'};
+ return {cls:'s-part',label:'Connected, chats failing',why:'TikTok said: '+(cs.message||cs.tiktok_code||'unknown error')};
+}
+function drawShops(){
+ const box=$('shops');box.replaceChildren();
+ [['tiktok_us','us'],['tiktok_uk','global']].forEach(([origin,shop])=>{
+  const st=shopState(origin),d=el('div','shop');
+  d.append(el('h3',null,SHOPNAME[shop]));const p=el('span','st '+st.cls,st.label);d.append(p);
+  const mine=chats.filter(c=>c.shop===shop),withBuyer=mine.filter(c=>buyerSet.has(c.shop+'|'+c.conversation_id)).length;
+  const last=mine.reduce((m,c)=>c.pulled_at&&c.pulled_at>m?c.pulled_at:m,'');
+  d.append(el('div','line',mine.length+' chats read, '+withBuyer+' with a customer message'));
+  d.append(el('div','line','Last read: '+(last?when(last):'never')));
+  const rr=status&&status.shops&&status.shops[origin]&&status.shops[origin].returns;
+  if(rr)d.append(el('div','line','Returns and refunds: '+(rr.ok?'readable':'not readable ('+(rr.tiktok_code||rr.message||'error')+')')));
+  if(st.why)d.append(el('div','why',st.why));
+  const b=el('button','btn ghost','Read chats now');b.type='button';
+  b.onclick=async()=>{b.disabled=true;b.textContent='Reading…';const r=await call({action:'messages_pull',origin,max_pages:5,max_conversations:50}).catch(e=>({ok:false,error:e.message}));
+   b.disabled=false;b.textContent='Read chats now';
+   const out=d.querySelector('.res')||el('div','why res');out.textContent=r.ok?('Done: '+r.conversations+' chats listed, '+r.stored+' new messages saved.'):('Failed: '+(r.message||r.error||'unknown'));d.append(out);
+   loadChats()};
+  d.append(b);box.append(d)});
+ const eu=el('div','shop');eu.append(el('h3',null,'TikTok EU'),el('span','st s-off','Not connected'));
+ eu.append(el('div','why',null));eu.lastChild.textContent='Should come through the same Global app as UK. Each EU shop needs authorising, and Eggsy needs a small change to keep EU shops as well as the UK one.';
+ box.append(eu);
+}
+function drawCaps(){
+ const us=shopState('tiktok_us'),uk=shopState('tiktok_uk');
+ const rows=[
+  ['Read buyer chats',us.cls==='s-ok'?'s-part':'s-bad',us.cls==='s-ok'?'Partly working':'Not working','US works when run by hand (button above). UK is blocked by the missing permission. It does not run on a schedule yet, it reads at most 100 chats per run, and TikTok hides some message types (shown as "Please check this message in seller center").'],
+  ['Show API chats in the inbox','s-bad','Not built yet','Chats read here are kept separately. Eggsy tries to match each one to an existing ticket by the buyer’s name, but the inbox stores names as @name so nothing has matched yet. Grok still brings TikTok chats into the inbox.'],
+  ['Send replies through the API','s-part','Built, not switched on','The send call exists (staff only, needs a confirm), but it only works on chats linked to an inbox ticket, and none are yet. TikTok replies still go out through Grok.'],
+  ['Refunds, returns and the 20% voucher','s-part','Built, not used yet','Runs from the ticket and checks every 10 minutes for approved ones. Nothing has gone through it yet.'],
+  ['Return status updates from TikTok','s-part','Built','TikTok can tell Eggsy when a return changes. Depends on the webhook being set in Partner Center.'],
+ ];
+ const t=$('caps');t.replaceChildren();const h=el('tr');['What','Status','Detail'].forEach(x=>h.append(el('th',null,x)));t.append(h);
+ rows.forEach(r=>{const tr=el('tr');tr.append(el('td',null,r[0]));const s=el('td');s.append(el('span','st '+r[1],r[2]));tr.append(s,el('td',null,r[3]));t.append(tr)});
+}
+async function loadChats(){
+ const [c,b]=await Promise.all([
+  sb.from('cx_tiktok_cs_conversations').select('shop,conversation_id,buyer_nickname,unread_count,latest_message_at,eggsy_conversation_id,pulled_at,can_send_message').order('latest_message_at',{ascending:false}).limit(2000),
+  sb.from('cx_tiktok_cs_messages').select('shop,conversation_id').eq('sender_role','BUYER').limit(5000)
+ ]);
+ if(c.error){$('chats').replaceChildren(el('div','empty','Could not load chats: '+c.error.message));return}
+ chats=c.data||[];buyerSet=new Set((b.data||[]).map(r=>r.shop+'|'+r.conversation_id));
+ const withBuyer=chats.filter(x=>buyerSet.has(x.shop+'|'+x.conversation_id)).length;
+ const n=$('gapnote');
+ if(chats.length&&withBuyer<chats.length/10){n.hidden=false;n.textContent='Only '+withBuyer+' of '+chats.length+' chats read so far contain a message from the customer. Most are TikTok’s automatic order and delivery updates. Real customer messages are being missed, so reading needs fixing before this can replace Grok.'}else n.hidden=true;
+ drawChats();if(status)drawShops();
+}
+function drawChats(){
+ const f=$('shopf').value,bo=$('buyeronly').checked,q=$('q').value.trim().toLowerCase();
+ const list=chats.filter(c=>(!f||c.shop===f)&&(!bo||buyerSet.has(c.shop+'|'+c.conversation_id))&&(!q||(c.buyer_nickname||'').toLowerCase().includes(q)));
+ const box=$('chats');box.replaceChildren();
+ if(!list.length){box.append(el('div','empty',chats.length?'No chats match.':'No chats read yet.'));return}
+ list.slice(0,400).forEach(c=>{const d=el('div','chat'+(sel===c.shop+'|'+c.conversation_id?' on':''));
+  const top=el('div');top.append(el('b',null,c.buyer_nickname||'(no name)'));
+  if(buyerSet.has(c.shop+'|'+c.conversation_id))top.append(el('span','tag t-buyer','customer wrote'));
+  if(c.unread_count>0)top.append(el('span','tag t-unread',c.unread_count+' unread'));
+  if(c.eggsy_conversation_id)top.append(el('span','tag t-in','in inbox'));
+  d.append(top,el('div','meta',SHOPNAME[c.shop]+' · '+when(c.latest_message_at)));
+  d.onclick=()=>{sel=c.shop+'|'+c.conversation_id;drawChats();openChat(c)};box.append(d)});
+ if(list.length>400)box.append(el('div','empty','Showing the newest 400. Use the search to find others.'));
+}
+async function openChat(c){
+ const t=$('thread');t.replaceChildren(el('div','empty','Loading…'));
+ const {data,error}=await sb.from('cx_tiktok_cs_messages').select('sender_role,sender_nickname,type,text,created_at_tts').eq('shop',c.shop).eq('conversation_id',c.conversation_id).order('created_at_tts',{ascending:true}).limit(500);
+ t.replaceChildren();
+ const head=el('div');head.style.marginBottom='8px';head.append(el('b',null,(c.buyer_nickname||'(no name)')+' · '+SHOPNAME[c.shop]));
+ if(c.eggsy_conversation_id){const a=el('a',null,' Open in inbox →');a.href='/inbox/?c='+c.eggsy_conversation_id;head.append(a)}
+ else head.append(el('div','meta','Not linked to an inbox ticket'));
+ t.append(head);
+ if(error){t.append(el('div','empty','Could not load messages: '+error.message));return}
+ if(!data||!data.length){t.append(el('div','empty','No messages stored for this chat yet.'));return}
+ const ROLE={BUYER:'Customer',SHOP:'Us',ROBOT:'TikTok automatic',SYSTEM:'TikTok system'};
+ data.forEach(m=>{const b=el('div','bub b-'+(m.sender_role||'SYSTEM'));
+  b.append(el('div','who',(ROLE[m.sender_role]||m.sender_role||'?')+(m.sender_nickname&&m.sender_role!=='ROBOT'?' ('+m.sender_nickname+')':'')+' · '+when(m.created_at_tts)+(m.type&&m.type!=='TEXT'?' · '+m.type.toLowerCase():'')));
+  b.append(document.createTextNode(m.text||''));t.append(b)});
+ t.scrollTop=t.scrollHeight;
+}
+</script>
+</body>
+</html>

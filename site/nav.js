@@ -18,7 +18,8 @@ var PAGES=[
  {href:'/rrr/',label:'RRR',icon:'💷',group:'Follow-up and sending'},
  {href:'/queue/',label:'Send queue',icon:'📮',count:'queue',group:'Follow-up and sending'},
  {href:'/sent/',label:'Sent log',icon:'📤',group:'Follow-up and sending'},
- {href:'/knowledge/',label:'Knowledge base',icon:'📚',group:'Reference'}
+ {href:'/knowledge/',label:'Knowledge base',icon:'📚',group:'Reference'},
+ {href:'/api/',label:'TikTok Shop API',icon:'🔌',group:'Reference'}
 ];
 var css=''+
 ':root{--nav-w:220px}'+
