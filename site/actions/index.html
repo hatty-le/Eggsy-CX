@@ -83,10 +83,10 @@ details.add{margin:0 0 12px}details.add summary{cursor:pointer;font-weight:600;f
 
 <main id="app">
  <div id="repls"></div>
- <p class="intro">Jobs to do after replying to a customer. Follow-ups from a draft show the team who owns them. Game ideas and feedback go to Marty and Rob. Product faults go on the Customer Feedback Log, then tell Rob and Marty on Slack. <b>Copy Slack note</b> gives you a ready message to paste. Mark each one done when it's handled.</p>
+ <p class="intro">Jobs to do after replying to a customer. Follow-ups from a draft show the team who owns them. Game ideas go to Marty and Rob. Problems with games (faults, misprints, wrong editions, feedback) are not listed here: they are counted on <a href="/games/">Game issues</a>. <b>Copy Slack note</b> gives you a ready message to paste. Mark each one done when it's handled.</p>
  <details class="add card" style="padding:12px 16px"><summary>+ Add an action</summary>
   <form class="addf" id="addf">
-   <label>Type<select id="nkind"><option value="product_fault">Product fault</option><option value="game_idea">Game idea</option><option value="feedback">Feedback</option><option value="advice">Advice from Marty</option><option value="other">Other</option></select></label>
+   <label>Type<select id="nkind"><option value="game_idea">Game idea</option><option value="advice">Advice from Marty</option><option value="other">Other</option></select></label>
    <label>What needs doing<input id="ntitle" required placeholder="e.g. Pass game idea to Marty and Rob"></label>
    <label>Who<input id="nwho" placeholder="Marty, Rob"></label>
    <label>Conversation link (optional)<input id="nconv" placeholder="Paste /inbox/?c=… link"></label>
@@ -95,7 +95,7 @@ details.add{margin:0 0 12px}details.add summary{cursor:pointer;font-weight:600;f
  </details>
  <div class="bar">
   <div class="tabs" role="tablist"><button type="button" class="on" data-s="open">Open</button><button type="button" data-s="done">Done</button></div>
-  <label>Type<select id="kind"><option value="">All types</option><option value="follow_up">Follow-up</option><option value="product_fault">Product fault</option><option value="game_idea">Game idea</option><option value="feedback">Feedback</option><option value="advice">Advice from Marty</option><option value="other">Other</option></select></label>
+  <label>Type<select id="kind"><option value="">All types</option><option value="follow_up">Follow-up</option><option value="game_idea">Game idea</option><option value="advice">Advice from Marty</option><option value="other">Other</option></select></label>
   <label class="q">Search<input id="q" type="search" placeholder="Customer, product, details…"></label>
  </div>
  <p class="count" id="count"></p>
