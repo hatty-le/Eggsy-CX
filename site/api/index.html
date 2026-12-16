@@ -84,7 +84,7 @@ td{padding:9px 8px;border-bottom:1px solid #f3ecd9;vertical-align:top}
 </section>
 
 <main id="app">
- <p class="pintro">Buyer chats Eggsy has read through TikTok Shop's own API. This page only reads: it never sends a message or changes anything on TikTok.</p>
+ <p class="pintro">Customer chats Eggsy has read through TikTok Shop's own API (only chats where the customer wrote). This page only reads: it never sends a message or changes anything on TikTok.</p>
  <div class="toolbar">
   <div class="chips" id="shopbar" aria-label="Shop"></div>
   <div class="chips" id="flagbar" aria-label="Filter"></div>
@@ -120,7 +120,7 @@ function render(session){
 const SHOPNAME={us:'TikTok US',global:'TikTok UK'};
 const when=d=>d?new Date(d).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
 const ago=d=>{if(!d)return'';const m=(Date.now()-new Date(d))/60000;if(m<60)return Math.max(1,Math.round(m))+'m';if(m<1440)return Math.round(m/60)+'h';return new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'})};
-let chats=[],msgsBy={},shopF='',flagF='',sel=null,status=null;
+let chats=[],allChats=[],msgsBy={},shopF='',flagF='',sel=null,status=null;
 async function call(payload){
  const {data:{session}}=await sb.auth.getSession();if(!session)throw new Error('Signed out');
  const r=await fetch(SUPABASE_URL+'/functions/v1/tiktok-shop',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY},body:JSON.stringify(payload)});
@@ -143,10 +143,11 @@ async function loadStatus(){
 async function loadChats(){
  const [c,m]=await Promise.all([
   sb.from('cx_tiktok_cs_conversations').select('shop,conversation_id,buyer_nickname,unread_count,latest_message_at,eggsy_conversation_id,pulled_at,can_send_message').order('latest_message_at',{ascending:false}).limit(2000),
-  sb.from('cx_tiktok_cs_messages').select('shop,conversation_id,sender_role,sender_nickname,type,text,created_at_tts').order('created_at_tts',{ascending:true}).limit(10000)
+  sb.from('cx_tiktok_cs_messages').select('shop,conversation_id,sender_role,sender_nickname,type,text,created_at_tts').in('sender_role',['BUYER','SHOP']).order('created_at_tts',{ascending:true}).limit(10000)
  ]);
  if(c.error){$('list').replaceChildren(el('div','empty','Could not load chats: '+c.error.message));return}
- chats=c.data||[];msgsBy={};(m.data||[]).forEach(r=>{(msgsBy[r.shop+'|'+r.conversation_id]=msgsBy[r.shop+'|'+r.conversation_id]||[]).push(r)});
+ msgsBy={};(m.data||[]).forEach(r=>{(msgsBy[r.shop+'|'+r.conversation_id]=msgsBy[r.shop+'|'+r.conversation_id]||[]).push(r)});
+ allChats=c.data||[];chats=allChats.filter(hasBuyer);
  drawChips();drawList();
  if(sel){const c2=chats.find(x=>key(x)===sel);if(c2)openChat(c2)}else showStatus();
 }
@@ -158,23 +159,21 @@ function drawChips(){
  const fb=$('flagbar');fb.replaceChildren();
  const base=chats.filter(c=>!shopF||c.shop===shopF);
  chip(fb,'Everything',null,flagF==='',()=>{flagF='';drawChips();drawList()});
- chip(fb,'Customer wrote',base.filter(hasBuyer).length,flagF==='buyer',()=>{flagF='buyer';drawChips();drawList()});
  chip(fb,'Unread',base.filter(c=>c.unread_count>0).length,flagF==='unread',()=>{flagF='unread';drawChips();drawList()});
  chip(fb,'Not in inbox',base.filter(c=>!c.eggsy_conversation_id).length,flagF==='notin',()=>{flagF='notin';drawChips();drawList()});
 }
 function preview(c){const ms=msgsBy[key(c)]||[];for(let i=ms.length-1;i>=0;i--){const m=ms[i];if(m.sender_role!=='ROBOT'&&m.sender_role!=='SYSTEM'&&m.text)return (m.sender_role==='SHOP'?'You: ':'')+m.text}
- const last=ms[ms.length-1];return last?('TikTok: '+(last.text||'')):'No messages read yet'}
+ return ''}
 function drawList(){
  const q=$('q').value.trim().toLowerCase();
  const list=chats.filter(c=>(!shopF||c.shop===shopF)&&(flagF!=='buyer'||hasBuyer(c))&&(flagF!=='unread'||c.unread_count>0)&&(flagF!=='notin'||!c.eggsy_conversation_id)
   &&(!q||(c.buyer_nickname||'').toLowerCase().includes(q)||(msgsBy[key(c)]||[]).some(m=>(m.text||'').toLowerCase().includes(q))));
  const box=$('list');box.replaceChildren();
- if(!list.length){box.append(el('div','empty',chats.length?'Nothing here.':'No chats read yet. Open "Connection and status" to read some.'));return}
+ if(!list.length){box.append(el('div','empty',chats.length?'Nothing here.':'No customer messages yet.'));return}
  list.slice(0,400).forEach(c=>{const d=el('div','item'+(sel===key(c)?' sel':''));
   const top=el('div','top');top.append(el('span',null,SHOPNAME[c.shop]||c.shop),el('span',null,ago(c.latest_message_at)));
   d.append(top,el('div','name',c.buyer_nickname||'(no name)'),el('div','sub',preview(c)));
   const tags=el('div','tags');
-  if(hasBuyer(c))tags.append(el('span','tag t-buyer','Customer wrote'));
   if(c.unread_count>0)tags.append(el('span','tag t-unread',c.unread_count+' unread'));
   tags.append(el('span','tag'+(c.eggsy_conversation_id?' t-in':''),c.eggsy_conversation_id?'In inbox':'Not in inbox'));
   d.append(tags);
@@ -191,7 +190,6 @@ function openChat(c){
  if(c.eggsy_conversation_id){const a=el('a',null,'Open ticket →');a.href='/inbox/?c='+c.eggsy_conversation_id;cell('In the inbox',a)}else cell('In the inbox','Not linked yet');
  cell('Last read by Eggsy',when(c.pulled_at));t.append(meta);
  const ms=msgsBy[key(c)]||[];
- if(!ms.some(m=>m.sender_role==='BUYER'))t.append(el('div','summary','No customer message in what has been read so far. This chat may only hold TikTok’s automatic order and delivery updates, or the customer’s messages are further back than Eggsy read.'));
  if(!ms.length){t.append(el('div','empty','No messages read for this chat yet.'));return}
  const ROLE={BUYER:'Customer',SHOP:'Us',ROBOT:'TikTok automatic',SYSTEM:'TikTok'};
  ms.forEach(m=>{const r=m.sender_role;const cls=r==='BUYER'?'inbound':r==='SHOP'?'outbound':'note';
@@ -214,15 +212,14 @@ function shopState(origin){
 function showStatus(){
  const t=$('thread');t.replaceChildren(backBtn());
  const head=el('div','th-head');head.append(el('h2',null,'Connection and status'));t.append(head);
- const withBuyer=chats.filter(hasBuyer).length;
- if(chats.length&&withBuyer<chats.length/10)t.append(el('div','summary','Only '+withBuyer+' of '+chats.length+' chats read so far contain a message from the customer. Most are TikTok’s automatic order and delivery updates, so real customer messages are being missed. Reading needs fixing before this can replace Grok.'));
+ t.append(el('div','summary','Only chats where the customer has written are shown. TikTok’s automatic messages (order, delivery and address updates) are not kept. New customer messages arrive straight away through TikTok’s New Message webhook.'));
  const box=el('div','shops');
  [['tiktok_us','us'],['tiktok_uk','global']].forEach(([origin,shop])=>{
   const st=shopState(origin),d=el('div','shop');
   d.append(el('h3',null,SHOPNAME[shop]),el('span','st '+st.cls,st.label));
-  const mine=chats.filter(c=>c.shop===shop),wb=mine.filter(hasBuyer).length;
-  const last=mine.reduce((m,c)=>c.pulled_at&&c.pulled_at>m?c.pulled_at:m,'');
-  d.append(el('div','line',mine.length+' chats read, '+wb+' with a customer message'),el('div','line','Last read: '+(last?when(last):'never')));
+  const mine=chats.filter(c=>c.shop===shop);
+  const last=allChats.filter(c=>c.shop===shop).reduce((m,c)=>c.pulled_at&&c.pulled_at>m?c.pulled_at:m,'');
+  d.append(el('div','line',mine.length+' chats with a customer message'),el('div','line','Last full read: '+(last?when(last):'never')));
   const rr=status&&status.shops&&status.shops[origin]&&status.shops[origin].returns;
   if(rr)d.append(el('div','line','Returns and refunds: '+(rr.ok?'readable':'not readable')));
   if(st.why)d.append(el('div','why',st.why));
