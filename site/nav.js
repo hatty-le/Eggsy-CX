@@ -9,6 +9,7 @@ var PAGES=[
  {href:'/waiting/',label:'Waiting',icon:'⏳',count:'waiting',group:'Customer tickets'},
  {href:'/missed/',label:'Missed',icon:'⏰',count:'missed',group:'Customer tickets'},
  {href:'/resolved/',label:'Resolved',icon:'✅',count:'resolved',group:'Customer tickets'},
+ {href:'/add/',label:'Add chats',icon:'➕',group:'Customer tickets'},
  {href:'/email-other/',label:'Non-customer email',icon:'📨',count:'non_cs',group:'Other mail'},
  {href:'/junk/',label:'Junk',icon:'🗑️',count:'junk',group:'Other mail'},
  {href:'/late/',label:'Late deliveries',icon:'🚚',group:'Follow-up and sending'},

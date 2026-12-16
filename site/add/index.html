@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#FFC83D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Eggsy">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+
+<title>Add chats · Eggsy CX</title>
+<style>
+:root{--yolk:#FFC83D;--ink:#1d1b26;--muted:#6b6878;--bg:#FFF9EC;--card:#fff;--line:#eadfc4;--red:#d93025;--green:#1d7a46}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;gap:12px;flex-wrap:wrap}
+.ptitle{margin:0;font-size:22px}
+.btn{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:600;text-decoration:none;cursor:pointer;font-size:13px;display:inline-block;white-space:nowrap}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.yolk{background:var(--yolk);color:var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+.card{background:var(--card);border-radius:18px;box-shadow:0 2px 10px rgba(0,0,0,.05);padding:18px 20px;margin-bottom:16px}
+#auth{max-width:420px;margin:60px auto;padding:28px;text-align:center}
+#auth h1{margin:0 0 8px}#auth p{color:var(--muted)}
+input,select,textarea{font:inherit;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fff;width:100%}
+textarea{resize:vertical;min-height:60px}
+label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:3px}
+.msg{font-size:14px;color:var(--muted);min-height:20px}
+#app{display:none;max-width:1100px;margin:0 auto;padding:0 24px 24px}
+.intro{color:var(--muted);font-size:14px;margin:0 0 14px;line-height:1.5}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tab{border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.tab.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 14px}
+.grid .wide{grid-column:span 3}.grid .two{grid-column:span 2}
+h2{font-size:16px;margin:0 0 12px}
+h3{font-size:14px;margin:18px 0 8px}
+.mrow{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px;background:#fffdf7}
+.mgrid{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr .6fr auto;gap:8px;align-items:end}
+.mtexts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.x{background:none;border:0;font-size:18px;cursor:pointer;color:var(--muted);padding:6px}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px}
+.hint{font-size:12.5px;color:var(--muted);line-height:1.5}
+code{background:#f6efdc;border-radius:5px;padding:0 4px;font-size:12.5px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 8px;border-bottom:1px solid #f3ecd9;vertical-align:top}
+td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.bad{color:var(--red);font-size:12.5px}.warn{color:#9a6b00;font-size:12.5px}.ok{color:var(--green);font-weight:600}
+.pill{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;white-space:nowrap;background:#eee}
+.p-open{background:#fde0dd;color:#a5221a}.p-awaiting_customer{background:#e3ecfb;color:#244a8f}.p-resolved{background:#d7f2e3;color:#1d5c3a}.p-awaiting_approval{background:#FFF1C2;color:#7a5a00}
+.safe{background:#eef7f1;border-radius:12px;padding:9px 12px;font-size:13px;color:#1d5c3a;margin-bottom:14px}
+#paste{min-height:220px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+@media (max-width:860px){#app{padding:0 12px 12px}.grid{grid-template-columns:1fr}.grid .wide,.grid .two{grid-column:auto}.mgrid,.mtexts{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<header><h1 class="ptitle">Add chats</h1><a class="btn ghost" href="/inbox/">Back to inbox</a></header>
+
+<section id="auth" class="card">
+ <h1>Add chats</h1>
+ <p>Log in with your <b>@luckyegg.co</b> Google account.</p>
+ <div id="gsign" style="margin:16px 0 6px"></div>
+ <p class="msg" id="amsg" role="status"></p>
+</section>
+
+<main id="app">
+ <p class="intro">Copy a marketplace chat that never reached Eggsy (TikTok, Amazon, Walmart, Facebook, Instagram) into the inbox. A chat that is already here, matched on origin and its marketplace id, only gets the messages it doesn't have yet, so adding the same chat twice is safe.</p>
+ <div class="safe">This page only saves the chat. It never sends, queues or drafts a reply and doesn't change anything on the marketplace.</div>
+ <div class="tabs" id="tabs"><button class="tab on" data-t="one" type="button">One chat</button><button class="tab" data-t="bulk" type="button">Several at once</button></div>
+
+ <section class="card" id="one">
+  <h2>Conversation</h2>
+  <div class="grid">
+   <div><label for="f_origin">Origin</label><select id="f_origin"></select></div>
+   <div id="shopbox"><label for="f_shop">Shop</label><input id="f_shop"></div>
+   <div id="ccbox" hidden><label for="f_country">TikTok EU country code</label><input id="f_country" maxlength="2" placeholder="FR"></div>
+   <div><label for="f_ext">Marketplace chat id (external id)</label><input id="f_ext" placeholder="Required"></div>
+   <div><label for="f_name">Customer name</label><input id="f_name"></div>
+   <div><label for="f_handle">Customer handle</label><input id="f_handle" placeholder="Buyer username or email"></div>
+   <div><label for="f_order">Order number</label><input id="f_order"></div>
+   <div><label for="f_status">Status</label><select id="f_status"><option value="">Work it out from the messages</option><option value="open">open: customer waiting on us</option><option value="awaiting_customer">awaiting_customer: we replied last</option><option value="resolved">resolved: done</option></select></div>
+   <div><label for="f_topic">Topic</label><select id="f_topic"><option value="">(none)</option></select></div>
+   <div class="wide"><label for="f_subject">Subject</label><input id="f_subject"></div>
+   <div class="wide"><label for="f_overview">Overview (one line, 160 characters max, no customer text)</label><input id="f_overview" maxlength="160"></div>
+   <div class="wide"><label for="f_summary">Summary</label><textarea id="f_summary" rows="2"></textarea></div>
+  </div>
+  <h3>Messages</h3>
+  <p class="hint">Times are UK time. Pick <b>Chatbot or FAQ auto-reply</b> for TikTok's automatic answers: they're kept as a note so they never count as our reply.</p>
+  <div id="mlist"></div>
+  <button class="btn ghost" id="addmsg" type="button">+ Add a message</button>
+  <div class="actions"><button class="btn" id="checkone" type="button">Check</button><span class="msg" id="onemsg"></span></div>
+ </section>
+
+ <section class="card" id="bulk" hidden>
+  <h2>Paste or upload several chats</h2>
+  <p class="hint">Paste <b>JSON</b> (a list of chats, each with its messages) or a <b>CSV</b> with one row per message. Rows with the same <code>origin</code> and <code>conversation_external_id</code> become one chat. A message without an id gets one made from its time and text, so pasting the same export again adds nothing twice.</p>
+  <div class="actions" style="margin:0 0 10px"><input type="file" id="file" accept=".json,.csv,.tsv,.txt,application/json,text/csv" style="width:auto"><button class="btn ghost" id="tjson" type="button">JSON template</button><button class="btn ghost" id="tcsv" type="button">CSV template</button></div>
+  <textarea id="paste" placeholder='[{"origin":"tiktok_uk","external_id":"7451…","customer_name":"…","messages":[{"direction":"inbound","body":"…","sent_at":"2026-12-14 09:30","external_id":"m1"}]}]'></textarea>
+  <div class="actions"><button class="btn" id="checkbulk" type="button">Check</button><span class="msg" id="bulkmsg"></span></div>
+ </section>
+
+ <section class="card" id="preview" hidden>
+  <h2 id="ptitle2">Check before adding</h2>
+  <div id="ptable"></div>
+  <div class="actions"><button class="btn yolk" id="go" type="button">Add to inbox</button><span class="msg" id="gomsg"></span></div>
+ </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="/add/import.js"></script>
+<script>
+const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
+const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
+const $=id=>document.getElementById(id);
+const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
+const okEmail=EggsyAuth.okEmail;
+const setMsg=(t,bad)=>{$('amsg').textContent=t;$('amsg').style.color=bad?'#b3261e':''};
+const X=EggsyImport;
+EggsyAuth.button($('gsign'),sb,setMsg);
+sb.auth.onAuthStateChange((_e,session)=>render(session));
+EggsyAuth.handleRedirect(sb,setMsg).then(()=>sb.auth.getSession()).then(({data})=>render(data.session));
+let started=false,checked=[];
+function render(session){
+ const email=session&&session.user&&session.user.email;
+ if(!email){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;return}
+ if(!okEmail(email)){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;EggsyAuth.reject(sb,email,setMsg);return}
+ EggsyNav.setUser(email,()=>sb.auth.signOut(),sb);EggsyNav.takeReturn();
+ $('auth').style.display='none';$('app').style.display='block';
+ if(!started){started=true;setup()}
+}
+const LABEL={email_hey:'hey@ email',shopify_form:'Shopify form',wix_mmc_form:'MMC Wix form',tiktok_uk:'TikTok UK',tiktok_eu:'TikTok EU',tiktok_us:'TikTok US',amazon_uk:'Amazon UK',amazon_us:'Amazon US',amazon_de:'Amazon DE',amazon_fr:'Amazon FR',amazon_it:'Amazon IT',amazon_es:'Amazon ES',amazon_nl:'Amazon NL',amazon_se:'Amazon SE',amazon_pl:'Amazon PL',amazon_be:'Amazon BE',amazon_other:'Amazon (other)',walmart:'Walmart',facebook:'Facebook',instagram:'Instagram'};
+const MARKET=['tiktok_uk','tiktok_eu','tiktok_us','amazon_uk','amazon_us','amazon_de','amazon_fr','amazon_it','amazon_es','amazon_nl','amazon_se','amazon_pl','amazon_be','amazon_other','walmart','facebook','instagram'];
+function setup(){
+ const o=$('f_origin');
+ MARKET.concat(X.ORIGINS.filter(k=>!MARKET.includes(k))).forEach(k=>{const op=el('option',null,LABEL[k]||k);op.value=k;o.append(op)});
+ o.value='tiktok_uk';
+ X.TOPICS.forEach(t=>{const op=el('option',null,t);op.value=t;$('f_topic').append(op)});
+ o.onchange=syncShop;syncShop();
+ addMsg();
+ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));$('one').hidden=b.dataset.t!=='one';$('bulk').hidden=b.dataset.t!=='bulk';$('preview').hidden=true});
+ $('addmsg').onclick=()=>addMsg();
+ $('checkone').onclick=checkOne;
+ $('checkbulk').onclick=checkBulk;
+ $('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('paste').value=await f.text();checkBulk()};
+ $('tjson').onclick=()=>download('eggsy-chats-template.json',JSON.stringify(TEMPLATE_JSON,null,2),'application/json');
+ $('tcsv').onclick=()=>download('eggsy-chats-template.csv',TEMPLATE_CSV,'text/csv');
+ $('go').onclick=go;
+}
+function syncShop(){
+ const v=$('f_origin').value,fixed=v==='tiktok_uk'||v==='tiktok_us';
+ $('ccbox').hidden=v!=='tiktok_eu';$('shopbox').hidden=v==='tiktok_eu';
+ $('f_shop').readOnly=fixed;
+ if(fixed||!$('f_shop').value||Object.values(X.SHOPS).includes($('f_shop').value))$('f_shop').value=X.SHOPS[v]||'';
+}
+function addMsg(){
+ const r=el('div','mrow');
+ r.innerHTML='<div class="mgrid">'+
+  '<div><label>Direction</label><select data-k="direction"><option value="inbound">Customer (inbound)</option><option value="outbound">Our reply (outbound)</option><option value="auto">Chatbot or FAQ auto-reply</option><option value="note">Note</option><option value="draft">Draft</option></select></div>'+
+  '<div><label>Author</label><input data-k="author"></div>'+
+  '<div><label>Sent (UK time)</label><input data-k="sent_at" type="datetime-local"></div>'+
+  '<div><label>Message id</label><input data-k="external_id" placeholder="Optional"></div>'+
+  '<div><label>Language</label><input data-k="language" maxlength="2" placeholder="en"></div>'+
+  '<button class="x" type="button" title="Remove">×</button></div>'+
+  '<div class="mtexts"><div><label>Message</label><textarea data-k="body" rows="3"></textarea></div><div><label>English translation (if not in English)</label><textarea data-k="body_en" rows="3"></textarea></div></div>';
+ r.querySelector('.x').onclick=()=>r.remove();
+ const author=r.querySelector('[data-k=author]'),dir=r.querySelector('[data-k=direction]');
+ const fill=()=>{if(!author.dataset.touched)author.value=dir.value==='inbound'?($('f_name').value||''):''};
+ author.oninput=()=>author.dataset.touched=1;dir.onchange=fill;fill();
+ $('mlist').append(r);
+}
+function formChat(){
+ const msgs=[...document.querySelectorAll('#mlist .mrow')].map(r=>{const m={};r.querySelectorAll('[data-k]').forEach(i=>m[i.dataset.k]=i.value);return m}).filter(m=>m.body.trim()||m.sent_at);
+ return {origin:$('f_origin').value,shop:$('f_shop').value,country:$('f_country').value,external_id:$('f_ext').value,customer_name:$('f_name').value,customer_handle:$('f_handle').value,order_number:$('f_order').value,status:$('f_status').value,topic:$('f_topic').value,subject:$('f_subject').value,overview:$('f_overview').value,summary:$('f_summary').value,messages:msgs};
+}
+function checkOne(){$('onemsg').textContent='';show([X.checkChat(formChat())])}
+function checkBulk(){
+ const p=X.parseText($('paste').value);
+ if(p.error){$('bulkmsg').textContent=p.error;$('bulkmsg').style.color='#b3261e';$('preview').hidden=true;return}
+ $('bulkmsg').textContent='';show(p.chats.map(X.checkChat));
+}
+const pill=st=>{const p=el('span','pill p-'+st,st);return p};
+function show(list){
+ checked=list;const good=list.filter(c=>!c.errors.length).length;
+ const t=el('table'),hd=el('tr');['Shop','Customer','Chat id','Messages','Status','Checks'].forEach(h=>hd.append(el('th',null,h)));t.append(hd);
+ list.forEach((c,i)=>{const tr=el('tr');tr.id='row'+i;
+  const shop=el('td',null,c.conv.shop||LABEL[c.conv.origin]||c.conv.origin||'?');shop.append(el('small',null,c.conv.origin));
+  const cust=el('td',null,c.conv.customer_name||'(no name)');if(c.conv.customer_handle)cust.append(el('small',null,c.conv.customer_handle));if(c.conv.order_number)cust.append(el('small',null,'Order '+c.conv.order_number));
+  const n=c.messages.length,inb=c.messages.filter(m=>m.direction==='inbound').length;
+  const st=el('td');st.append(pill(c.status));
+  const chk=el('td');c.errors.forEach(e=>chk.append(el('div','bad',e)));c.warnings.forEach(w=>chk.append(el('div','warn',w)));if(!c.errors.length&&!c.warnings.length)chk.append(el('span','ok','Ready'));
+  tr.append(shop,cust,el('td',null,c.conv.external_id||'—'),el('td',null,n+' ('+inb+' from customer)'),st,chk);t.append(tr)});
+ $('ptable').replaceChildren(t);$('preview').hidden=false;
+ $('ptitle2').textContent=list.length===1?'Check before adding':'Check before adding: '+list.length+' chats';
+ $('go').disabled=!good;$('go').textContent=good===1?'Add 1 chat to inbox':'Add '+good+' chats to inbox';
+ $('gomsg').textContent=good<list.length?(list.length-good)+' with problems will be skipped.':'';
+ $('preview').scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function go(){
+ const {data:{session}}=await sb.auth.getSession();
+ if(!session||!okEmail(session.user.email)){$('gomsg').textContent='You are signed out. Sign in again and retry.';return}
+ $('go').disabled=true;$('gomsg').textContent='Adding…';
+ let made=0,added=0,failed=0;
+ await X.run(sb,checked,(i,r)=>{const td=document.querySelector('#row'+i+' td:last-child');if(!td)return;td.replaceChildren();
+  if(!r.ok){failed++;td.append(el('div','bad',r.error));return}
+  if(r.created)made++;added+=r.added;
+  const a=el('a','ok',(r.created?'Added':'Already here')+': '+r.added+' new message'+(r.added===1?'':'s')+(r.skipped?', '+r.skipped+' already stored':''));a.href='/inbox/?c='+r.id;td.append(a);
+  if(r.note)td.append(el('div','warn',r.note));
+  const st=document.querySelector('#row'+i+' td:nth-child(5)');if(st&&r.status)st.replaceChildren(pill(r.status))});
+ $('gomsg').textContent=made+' new chat'+(made===1?'':'s')+', '+added+' message'+(added===1?'':'s')+' added'+(failed?', '+failed+' failed (see the red notes)':'')+'.';
+ if(window.EggsyNav&&EggsyNav.refreshCounts)EggsyNav.refreshCounts();
+}
+function download(name,text,type){const a=el('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+const TEMPLATE_JSON=[{origin:'tiktok_uk',shop:'TikTok UK',external_id:'TikTok chat or order id',customer_name:'Jane Smith',customer_handle:'janesmith123',order_number:'5781234567890',status:'',subject:'Missing card',topic:'Missing parts',overview:'Customer says the game arrived without the answer cards',summary:'',
+ messages:[{direction:'inbound',author:'Jane Smith',body:'Hi, my game arrived without the cards',sent_at:'2026-12-14 09:30',external_id:'msg-1',language:'en',body_en:''},
+  {direction:'auto',author:'TikTok chatbot',body:'Thanks for your message! We will reply soon.',sent_at:'2026-12-14 09:30',external_id:'msg-2'}]},
+ {origin:'tiktok_eu',country:'FR',external_id:'another chat id',customer_name:'Marie',messages:[{direction:'inbound',body:'Bonjour, où est ma commande ?',body_en:'Hello, where is my order?',language:'fr',sent_at:'2026-12-15T10:05:00+01:00',external_id:'m-9'}]}];
+const TEMPLATE_CSV='origin,shop,conversation_external_id,customer_name,customer_handle,order_number,subject,status,topic,overview,summary,message_external_id,direction,author,sent_at,body,language,body_en\n'+
+ 'tiktok_uk,TikTok UK,CHAT123,Jane Smith,janesmith123,5781234567890,Missing card,,Missing parts,Customer says the game arrived without the answer cards,,msg-1,inbound,Jane Smith,2026-12-14 09:30,"Hi, my game arrived without the cards",en,\n'+
+ 'tiktok_uk,TikTok UK,CHAT123,,,,,,,,,msg-2,auto,TikTok chatbot,2026-12-14 09:30,Thanks for your message! We will reply soon.,en,\n'+
+ 'tiktok_eu,TikTok EU (FR),CHAT456,Marie,,,,,,,,m-9,inbound,,2026-12-15 10:05,"Bonjour, où est ma commande ?",fr,"Hello, where is my order?"\n';
+</script>
+</body>
+</html>
