@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#FFC83D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Eggsy">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Game issues · Eggsy CX</title>
+<style>
+:root{--yolk:#FFC83D;--ink:#1d1b26;--muted:#6b6878;--bg:#FFF9EC;--card:#fff;--line:#eadfc4;--red:#d93025}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;gap:12px;flex-wrap:wrap}
+.ptitle{margin:0;font-size:22px}
+.btn{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:8px 14px;font-weight:600;text-decoration:none;cursor:pointer;font-size:13px;display:inline-block;white-space:nowrap}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:disabled{opacity:.5;cursor:default}
+.card{background:var(--card);border-radius:18px;box-shadow:0 2px 10px rgba(0,0,0,.05);padding:18px 20px;margin-bottom:16px}
+#auth{max-width:420px;margin:60px auto;padding:28px;text-align:center}
+#auth h1{margin:0 0 8px}#auth p{color:var(--muted)}
+input,select,textarea{font:inherit;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fff}
+.msg{font-size:14px;color:var(--muted);min-height:20px}
+#app{display:none;max-width:1380px;margin:0 auto;padding:0 24px 24px}
+.intro{color:var(--muted);font-size:14px;margin:0 0 14px;line-height:1.5}
+.tools{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.tools input[type=search]{min-width:260px}
+.tools label{font-size:13.5px;display:flex;gap:6px;align-items:center;color:var(--muted)}
+.fam{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:18px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px}
+.game{background:#fff;border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.05);overflow:hidden;cursor:pointer;text-align:left;border:2px solid transparent;padding:0;font:inherit;color:inherit;display:flex;flex-direction:column;transition:transform .08s,border-color .08s}
+.game:hover,.game:focus-visible{border-color:var(--yolk);transform:translateY(-2px);outline:none}
+.game .pic{aspect-ratio:1/1;background:#f6efe0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+.game .pic img{width:100%;height:100%;object-fit:contain;padding:8px}
+.game .badge{position:absolute;top:8px;right:8px;background:var(--red);color:#fff;font-weight:800;font-size:12.5px;border-radius:999px;padding:3px 9px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.game .badge.zero{background:#d7f2e3;color:#1d5c3a}
+.game .meta{padding:10px 12px 12px}
+.game .name{font-weight:700;font-size:14px;line-height:1.25}
+.game .sub{font-size:12px;color:var(--muted);margin-top:3px}
+.back{background:none;border:0;padding:0;font:inherit;font-size:14px;font-weight:600;cursor:pointer;color:var(--muted);margin-bottom:12px}
+.ghead{display:flex;gap:18px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.ghead img{width:96px;height:96px;object-fit:contain;background:#f6efe0;border-radius:14px;padding:6px}
+.ghead h2{margin:0 0 4px;font-size:22px}
+.ghead .sub{color:var(--muted);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 8px;border-bottom:1px solid #f3ecd9;vertical-align:top}
+td.num{font-weight:800;font-size:18px;text-align:center;width:70px}
+th.num{text-align:center}
+td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.st{font-weight:700;border-radius:999px;padding:4px 10px;border:1px solid var(--line);cursor:pointer}
+.st.new{background:#fde0dd;color:#a5221a;border-color:#f5c2bd}
+.st.sent{background:#FFF1C2;color:#7a5a00;border-color:#f1dc8f}
+.st.fixed{background:#d7f2e3;color:#1d5c3a;border-color:#b5e2c8}
+.linkbtn{background:none;border:0;padding:0;color:#7a5a00;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;text-decoration:underline;margin-right:10px}
+.quotes{margin:8px 0 0;padding:0;list-style:none;font-size:13px}
+.quotes li{padding:6px 0;border-top:1px dashed #eee}
+.quotes a{font-weight:600;font-size:12px}
+.empty{color:var(--muted);text-align:center;padding:30px 20px;line-height:1.5}
+.addbox{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:14px}
+.note{font-size:12.5px;color:var(--muted);font-style:italic;margin-top:4px}
+tr.fixed td{opacity:.6}
+@media (max-width:900px){#app{padding:0 12px 12px}.addbox{grid-template-columns:1fr}thead{display:none}table,tbody,tr,td{display:block;width:100%}tr{padding:10px 0;border-bottom:1px solid var(--line)}td{border:0;padding:3px 0}td.num{text-align:left;width:auto}}
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<header><h1 class="ptitle">Game issues</h1><button class="btn ghost" id="refresh" type="button">Refresh</button></header>
+
+<section id="auth" class="card">
+ <h1>Game issues</h1>
+ <p>Log in with your <b>@luckyegg.co</b> Google account.</p>
+ <div id="gsign" style="margin:16px 0 6px"></div>
+ <p class="msg" id="amsg" role="status"></p>
+</section>
+
+<main id="app">
+ <section id="listView">
+  <p class="intro">Every problem customers raise about a game, counted once per ticket. Eggsy logs new mentions as it drafts replies. Click a game to see its issues and mark each one <b>New</b> (logged), <b>Sent</b> (passed to the game team) or <b>Fixed</b> (corrected in the product). The red number is how many issues are still open.</p>
+  <div class="tools">
+   <input id="q" type="search" placeholder="Search games">
+   <label><input type="checkbox" id="onlyIssues" checked> Only games with issues</label>
+  </div>
+  <div id="cards"><div class="empty">Loading…</div></div>
+ </section>
+ <section id="gameView" hidden>
+  <button class="back" id="back" type="button">← All games</button>
+  <div class="card">
+   <div class="ghead" id="ghead"></div>
+   <div class="tools"><label><input type="checkbox" id="showFixed"> Show fixed issues</label></div>
+   <div id="issues"></div>
+   <details style="margin-top:14px">
+    <summary style="cursor:pointer;font-weight:600;font-size:14px">Log an issue by hand</summary>
+    <div class="addbox">
+     <input id="newLabel" placeholder="Issue, e.g. Phone passcode is wrong" list="labels">
+     <input id="newQuote" placeholder="What the customer said (optional)">
+     <button class="btn" id="addIssue" type="button">Add +1</button>
+    </div>
+    <datalist id="labels"></datalist>
+    <p class="note">Picking an existing issue adds one to its count. A new name creates a new row.</p>
+   </details>
+  </div>
+ </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
+const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,detectSessionInUrl:false,flowType:'pkce'}});
+const $=id=>document.getElementById(id);
+const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
+const okEmail=EggsyAuth.okEmail;
+const setMsg=(t,bad)=>{$('amsg').textContent=t;$('amsg').style.color=bad?'#b3261e':''};
+EggsyAuth.button($('gsign'),sb,setMsg);
+sb.auth.onAuthStateChange((_e,session)=>render(session));
+EggsyAuth.handleRedirect(sb,setMsg).then(()=>sb.auth.getSession()).then(({data})=>render(data.session));
+let started=false,games=[],issues=[],openQuotes=new Set();
+function render(session){
+ const email=session&&session.user&&session.user.email;
+ if(!email){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;return}
+ if(!okEmail(email)){$('auth').style.display='block';$('app').style.display='none';EggsyNav.setUser(null);started=false;EggsyAuth.reject(sb,email,setMsg);return}
+ EggsyNav.setUser(email,()=>sb.auth.signOut(),sb);EggsyNav.takeReturn();
+ $('auth').style.display='none';$('app').style.display='block';
+ if(!started){started=true;loadGames().then(route)}
+}
+const day=d=>d?new Date(d).toLocaleDateString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',year:'numeric'}):'';
+const slug=()=>new URLSearchParams(location.search).get('game');
+window.addEventListener('popstate',route);
+$('refresh').onclick=()=>loadGames().then(route);
+$('back').onclick=()=>{history.pushState(null,'','/games/');route()};
+$('q').addEventListener('input',drawCards);$('onlyIssues').addEventListener('change',drawCards);
+$('showFixed').addEventListener('change',drawIssues);
+async function loadGames(){
+ const {data,error}=await sb.from('cx_game_cards').select('*').eq('hidden',false).order('sort').order('name');
+ if(error){$('cards').innerHTML='';$('cards').append(el('div','empty','Could not load games: '+error.message));return}
+ games=data||[];
+}
+function route(){const s=slug();if(s){$('listView').hidden=true;$('gameView').hidden=false;openGame(s)}else{$('gameView').hidden=true;$('listView').hidden=false;drawCards()}}
+function drawCards(){
+ const q=$('q').value.trim().toLowerCase(),only=$('onlyIssues').checked;
+ let list=games.filter(g=>(!q||(g.name+' '+(g.aliases||[]).join(' ')).toLowerCase().includes(q))&&(!only||g.issues>0));
+ const box=$('cards');box.innerHTML='';
+ if(!list.length){box.append(el('div','empty',only&&!q?'No issues logged yet. Untick "Only games with issues" to see every game.':'No games match.'));return}
+ // Games with open issues first (most mentions), then the rest by family.
+ const withOpen=list.filter(g=>g.open_issues>0).sort((a,b)=>b.mentions-a.mentions||a.name.localeCompare(b.name));
+ const rest=list.filter(g=>!g.open_issues);
+ if(withOpen.length){box.append(el('div','fam','Open issues'));box.append(grid(withOpen))}
+ const fams=[...new Set(rest.map(g=>g.family||'Other'))];
+ fams.forEach(f=>{box.append(el('div','fam',f));box.append(grid(rest.filter(g=>(g.family||'Other')===f)))});
+}
+function grid(list){const g=el('div','grid');list.forEach(x=>g.append(cardFor(x)));return g}
+function cardFor(g){
+ const b=el('button','game');b.type='button';b.onclick=()=>{history.pushState(null,'','/games/?game='+encodeURIComponent(g.slug));route();window.scrollTo(0,0)};
+ const pic=el('div','pic');if(g.image_url){const im=el('img');im.src=g.image_url+(g.image_url.includes('?')?'&':'?')+'width=400';im.alt='';im.loading='lazy';pic.append(im)}else pic.append(el('span',null,'🎲'));
+ if(g.issues){const bd=el('span','badge'+(g.open_issues?'':' zero'),g.open_issues?String(g.open_issues):'✓');bd.title=g.open_issues?g.open_issues+' open issue'+(g.open_issues===1?'':'s'):'All issues fixed';pic.append(bd)}
+ const meta=el('div','meta');meta.append(el('div','name',g.name));
+ meta.append(el('div','sub',g.issues?(g.mentions+' mention'+(g.mentions===1?'':'s')+' · '+g.issues+' issue'+(g.issues===1?'':'s')):'No issues logged'));
+ b.append(pic,meta);b.setAttribute('aria-label',g.name+(g.open_issues?', '+g.open_issues+' open issues':''));return b}
+let cur=null;
+async function openGame(s){
+ cur=games.find(g=>g.slug===s);
+ if(!cur){$('ghead').innerHTML='';$('issues').innerHTML='';$('issues').append(el('div','empty','Game not found.'));return}
+ document.title=cur.name+' · Game issues · Eggsy CX';
+ const h=$('ghead');h.innerHTML='';if(cur.image_url){const im=el('img');im.src=cur.image_url+(cur.image_url.includes('?')?'&':'?')+'width=300';im.alt='';h.append(im)}
+ const t=el('div');t.append(el('h2',null,cur.name),el('div','sub',[cur.family,cur.sku].filter(Boolean).join(' · ')));h.append(t);
+ $('issues').innerHTML='';$('issues').append(el('div','empty','Loading…'));
+ const {data,error}=await sb.from('cx_game_issue_counts').select('*').eq('game_id',cur.id).order('mentions',{ascending:false});
+ if(error){$('issues').innerHTML='';$('issues').append(el('div','empty','Could not load: '+error.message));return}
+ issues=data||[];
+ const dl=$('labels');dl.innerHTML='';issues.forEach(i=>{const o=el('option');o.value=i.label;dl.append(o)});
+ drawIssues()}
+function drawIssues(){
+ const box=$('issues');box.innerHTML='';
+ const show=$('showFixed').checked;const list=issues.filter(i=>show||i.status!=='fixed');
+ const fixed=issues.length-issues.filter(i=>i.status!=='fixed').length;
+ if(!list.length){box.append(el('div','empty',issues.length?'All '+fixed+' issue'+(fixed===1?' is':'s are')+' fixed. Tick "Show fixed issues" to see them.':'No issues logged for this game yet.'));return}
+ const tb=el('table'),th=el('thead'),hr=el('tr');
+ [['Issue'],['Mentions','num'],['Last 30 days','num'],['Last mentioned'],['Status']].forEach(([l,c])=>hr.append(el('th',c||null,l)));
+ th.append(hr);tb.append(th);const body=el('tbody');
+ list.forEach(i=>{const tr=el('tr',i.status==='fixed'?'fixed':null);
+  const c1=el('td');c1.append(el('b',null,i.label));
+  const acts=el('div');acts.style.marginTop='4px';
+  const qb=el('button','linkbtn',openQuotes.has(i.issue_id)?'Hide what customers said':'What customers said');qb.type='button';qb.onclick=()=>{openQuotes.has(i.issue_id)?openQuotes.delete(i.issue_id):openQuotes.add(i.issue_id);drawIssues()};
+  const rn=el('button','linkbtn','Rename');rn.type='button';rn.onclick=()=>rename(i);
+  const nt=el('button','linkbtn',i.notes?'Edit note':'Add note');nt.type='button';nt.onclick=()=>note(i);
+  const mg=el('button','linkbtn','Merge into…');mg.type='button';mg.onclick=()=>merge(i);
+  acts.append(qb,rn,nt);if(issues.length>1)acts.append(mg);c1.append(acts);
+  if(i.notes)c1.append(el('div','note',i.notes));
+  if(openQuotes.has(i.issue_id)){const ul=el('ul','quotes');ul.append(el('li',null,'Loading…'));c1.append(ul);loadQuotes(i,ul)}
+  const c2=el('td','num',String(i.mentions));
+  const c3=el('td','num',String(i.mentions_30d));c3.style.fontWeight='600';c3.style.fontSize='15px';
+  const c4=el('td',null,day(i.last_mentioned_at));
+  const c5=el('td');const s=el('select','st '+i.status);s.setAttribute('aria-label','Status of '+i.label);
+  [['new','New'],['sent','Sent'],['fixed','Fixed']].forEach(([v,l])=>{const o=el('option',null,l);o.value=v;s.append(o)});s.value=i.status;
+  s.onchange=async()=>{const {error}=await sb.rpc('cx_set_game_issue',{p_issue:i.issue_id,p_status:s.value});if(error){alert('Could not update: '+error.message);s.value=i.status;return}i.status=s.value;i.status_changed_at=new Date().toISOString();refreshCard();drawIssues()};
+  c5.append(s);if(i.status_changed_by&&i.status!=='new')c5.append(el('small',null,'by '+i.status_changed_by.split('@')[0]+' '+day(i.status_changed_at)));
+  tr.append(c1,c2,c3,c4,c5);body.append(tr)});
+ tb.append(body);box.append(tb)}
+async function loadQuotes(i,ul){
+ const {data,error}=await sb.from('cx_game_issue_mentions').select('conversation_id,quote,mentioned_at').eq('issue_id',i.issue_id).order('mentioned_at',{ascending:false}).limit(100);
+ ul.innerHTML='';if(error){ul.append(el('li',null,'Could not load: '+error.message));return}
+ (data||[]).forEach(m=>{const li=el('li');li.append(document.createTextNode((m.quote||'(no note)')+' '));
+  const meta=el('small');meta.append(document.createTextNode(day(m.mentioned_at)));
+  if(m.conversation_id){meta.append(document.createTextNode(' · '));const a=el('a',null,'Open ticket');a.href='/inbox/?c='+encodeURIComponent(m.conversation_id);meta.append(a)}
+  li.append(meta);ul.append(li)});
+ if(!(data||[]).length)ul.append(el('li',null,'No details recorded.'))}
+async function rename(i){const v=prompt('New name for this issue',i.label);if(v==null||!v.trim()||v.trim()===i.label)return;
+ const {error}=await sb.rpc('cx_set_game_issue',{p_issue:i.issue_id,p_label:v.trim()});if(error){alert('Could not rename: '+error.message);return}openGame(cur.slug)}
+async function note(i){const v=prompt('Note (e.g. "Sent to Marty 15 Dec", "Fixed in next print run")',i.notes||'');if(v==null)return;
+ const {error}=await sb.rpc('cx_set_game_issue',{p_issue:i.issue_id,p_notes:v});if(error){alert('Could not save: '+error.message);return}i.notes=v.trim()||null;drawIssues()}
+async function merge(i){const others=issues.filter(x=>x.issue_id!==i.issue_id);
+ const pick=prompt('Merge "'+i.label+'" into which issue? Type its number:\n\n'+others.map((x,n)=>(n+1)+'. '+x.label+' ('+x.mentions+')').join('\n'));
+ const n=parseInt(pick,10);if(!n||n<1||n>others.length)return;const into=others[n-1];
+ if(!confirm('Move '+i.mentions+' mention'+(i.mentions===1?'':'s')+' from "'+i.label+'" into "'+into.label+'" and remove "'+i.label+'"?'))return;
+ const {error}=await sb.rpc('cx_merge_game_issue',{p_from:i.issue_id,p_into:into.issue_id});if(error){alert('Could not merge: '+error.message);return}
+ await loadGames();openGame(cur.slug)}
+$('addIssue').onclick=async()=>{const label=$('newLabel').value.trim();if(!label){$('newLabel').focus();return}
+ const {error}=await sb.rpc('cx_log_game_issue',{p_game:cur.slug,p_label:label,p_quote:$('newQuote').value.trim()||null});
+ if(error){alert('Could not add: '+error.message);return}$('newLabel').value='';$('newQuote').value='';await loadGames();openGame(cur.slug)};
+async function refreshCard(){await loadGames();cur=games.find(g=>g.slug===cur.slug)||cur}
+</script>
+</body>
+</html>
