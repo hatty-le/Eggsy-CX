@@ -120,7 +120,7 @@ function render(session){
 const SHOPNAME={us:'TikTok US',global:'TikTok UK'};
 const when=d=>d?new Date(d).toLocaleString('en-GB',{timeZone:'Europe/London',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
 const ago=d=>{if(!d)return'';const m=(Date.now()-new Date(d))/60000;if(m<60)return Math.max(1,Math.round(m))+'m';if(m<1440)return Math.round(m/60)+'h';return new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'})};
-let chats=[],allChats=[],msgsBy={},shopF='',flagF='',sel=null,status=null;
+let chats=[],allChats=[],lastPull={},msgsBy={},shopF='',flagF='',sel=null,status=null;
 async function call(payload){
  const {data:{session}}=await sb.auth.getSession();if(!session)throw new Error('Signed out');
  const r=await fetch(SUPABASE_URL+'/functions/v1/tiktok-shop',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token,apikey:SUPABASE_KEY},body:JSON.stringify(payload)});
@@ -140,11 +140,20 @@ async function loadStatus(){
  let res;try{res=await call({action:'cs_status',probe:true})}catch(e){res={ok:false,error:e.message}}
  status=res;if(!sel)showStatus();
 }
+// Supabase returns at most 1,000 rows a request, and the shop has thousands of chats that are only TikTok automatic
+// messages. So find the chats a customer wrote in first, then load just those chats and their messages, page by page.
+async function pageAll(make){const out=[];for(let from=0;from<20000;from+=1000){const {data,error}=await make().range(from,from+999);if(error)return {error,data:out};out.push(...(data||[]));if(!data||data.length<1000)break}return {data:out}}
+async function inChunks(ids,make){const out=[];for(let i=0;i<ids.length;i+=100){const r=await pageAll(()=>make(ids.slice(i,i+100)));if(r.error)return {error:r.error,data:out};out.push(...r.data)}return {data:out}}
 async function loadChats(){
- const [c,m]=await Promise.all([
-  sb.from('cx_tiktok_cs_conversations').select('shop,conversation_id,buyer_nickname,unread_count,latest_message_at,eggsy_conversation_id,pulled_at,can_send_message').order('latest_message_at',{ascending:false}).limit(2000),
-  sb.from('cx_tiktok_cs_messages').select('shop,conversation_id,sender_role,sender_nickname,type,text,created_at_tts').in('sender_role',['BUYER','SHOP']).order('created_at_tts',{ascending:true}).limit(10000)
+ const b=await pageAll(()=>sb.from('cx_tiktok_cs_messages').select('conversation_id').eq('sender_role','BUYER').order('message_id'));
+ const ids=[...new Set((b.data||[]).map(r=>r.conversation_id))];
+ const [c,m]=b.error?[{error:b.error},{data:[]}]:await Promise.all([
+  inChunks(ids,part=>sb.from('cx_tiktok_cs_conversations').select('shop,conversation_id,buyer_nickname,unread_count,latest_message_at,eggsy_conversation_id,pulled_at,can_send_message').in('conversation_id',part).order('conversation_id')),
+  inChunks(ids,part=>sb.from('cx_tiktok_cs_messages').select('shop,conversation_id,sender_role,sender_nickname,type,text,created_at_tts').in('conversation_id',part).in('sender_role',['BUYER','SHOP']).order('created_at_tts',{ascending:true}).order('message_id'))
  ]);
+ for(const shop of ['us','global']){const {data}=await sb.from('cx_tiktok_cs_conversations').select('pulled_at').eq('shop',shop).order('pulled_at',{ascending:false,nullsFirst:false}).limit(1);lastPull[shop]=data&&data[0]?data[0].pulled_at:''}
+ if(c.data)c.data.sort((x,y)=>String(y.latest_message_at||'').localeCompare(String(x.latest_message_at||'')));
+ if(m.data)m.data.sort((x,y)=>String(x.created_at_tts||'').localeCompare(String(y.created_at_tts||'')));
  if(c.error){$('list').replaceChildren(el('div','empty','Could not load chats: '+c.error.message));return}
  msgsBy={};(m.data||[]).forEach(r=>{(msgsBy[r.shop+'|'+r.conversation_id]=msgsBy[r.shop+'|'+r.conversation_id]||[]).push(r)});
  allChats=c.data||[];chats=allChats.filter(hasBuyer);
@@ -218,7 +227,7 @@ function showStatus(){
   const st=shopState(origin),d=el('div','shop');
   d.append(el('h3',null,SHOPNAME[shop]),el('span','st '+st.cls,st.label));
   const mine=chats.filter(c=>c.shop===shop);
-  const last=allChats.filter(c=>c.shop===shop).reduce((m,c)=>c.pulled_at&&c.pulled_at>m?c.pulled_at:m,'');
+  const last=lastPull[shop]||'';
   d.append(el('div','line',mine.length+' chats with a customer message'),el('div','line','Last full read: '+(last?when(last):'never')));
   const rr=status&&status.shops&&status.shops[origin]&&status.shops[origin].returns;
   if(rr)d.append(el('div','line','Returns and refunds: '+(rr.ok?'readable':'not readable')));
