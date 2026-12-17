@@ -54,6 +54,13 @@ input{font:inherit;border:1px solid var(--line);border-radius:12px;padding:10px 
 .summary{background:#FFF9EC;border-radius:12px;padding:10px 14px;font-size:14px;margin-bottom:16px;line-height:1.45}
 .bubble{max-width:85%;margin:10px 0;padding:12px 14px;border-radius:16px;white-space:pre-wrap;word-wrap:break-word;font-size:14.5px;line-height:1.45}
 .bubble .by{font-size:12px;color:var(--muted);margin-bottom:4px;white-space:normal}
+.reply{border-top:1px solid var(--line);margin-top:18px;padding-top:14px}
+.reply h3{margin:0 0 8px;font-size:15px}
+.reply textarea{width:100%;box-sizing:border-box;min-height:110px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font:inherit;font-size:14.5px;line-height:1.45;resize:vertical;background:#fff}
+.reply .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px}
+.reply .note{font-size:12.5px;color:var(--muted);line-height:1.45}
+.reply .note.bad{color:#8a1c14}.reply .note.good{color:#1d5c3a}
+.reply .warnbox{background:#FFF1C2;color:#7a5a00;border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:8px;line-height:1.45}
 .inbound{background:#f5f2ea;border-top-left-radius:4px}
 .outbound{background:#FFE8A6;margin-left:auto;border-top-right-radius:4px}
 .note{background:transparent;border:1px solid var(--line);max-width:100%;font-size:13px;color:var(--muted)}
@@ -84,7 +91,7 @@ td{padding:9px 8px;border-bottom:1px solid #f3ecd9;vertical-align:top}
 </section>
 
 <main id="app">
- <p class="pintro">Customer chats Eggsy has read through TikTok Shop's own API (only chats where the customer wrote). This page only reads: it never sends a message or changes anything on TikTok.</p>
+ <p class="pintro">Customer chats Eggsy has read through TikTok Shop's own API (only chats where the customer wrote). Open a chat to reply: the reply goes to the customer through the API as soon as you confirm it. Nothing else on TikTok is changed from this page.</p>
  <div class="toolbar">
   <div class="chips" id="shopbar" aria-label="Shop"></div>
   <div class="chips" id="flagbar" aria-label="Filter"></div>
@@ -149,7 +156,7 @@ async function loadChats(){
  const ids=[...new Set((b.data||[]).map(r=>r.conversation_id))];
  const [c,m]=b.error?[{error:b.error},{data:[]}]:await Promise.all([
   inChunks(ids,part=>sb.from('cx_tiktok_cs_conversations').select('shop,conversation_id,buyer_nickname,unread_count,latest_message_at,eggsy_conversation_id,pulled_at,can_send_message').in('conversation_id',part).order('conversation_id')),
-  inChunks(ids,part=>sb.from('cx_tiktok_cs_messages').select('shop,conversation_id,sender_role,sender_nickname,type,text,created_at_tts').in('conversation_id',part).in('sender_role',['BUYER','SHOP']).order('created_at_tts',{ascending:true}).order('message_id'))
+  inChunks(ids,part=>sb.from('cx_tiktok_cs_messages').select('shop,conversation_id,sender_role,sender_nickname,type,text,created_at_tts').in('conversation_id',part).in('sender_role',['BUYER','SHOP','CUSTOMER_SERVICE']).order('created_at_tts',{ascending:true}).order('message_id'))
  ]);
  for(const shop of ['us','global']){const {data}=await sb.from('cx_tiktok_cs_conversations').select('pulled_at').eq('shop',shop).order('pulled_at',{ascending:false,nullsFirst:false}).limit(1);lastPull[shop]=data&&data[0]?data[0].pulled_at:''}
  if(c.data)c.data.sort((x,y)=>String(y.latest_message_at||'').localeCompare(String(x.latest_message_at||'')));
@@ -171,7 +178,7 @@ function drawChips(){
  chip(fb,'Unread',base.filter(c=>c.unread_count>0).length,flagF==='unread',()=>{flagF='unread';drawChips();drawList()});
  chip(fb,'Not in inbox',base.filter(c=>!c.eggsy_conversation_id).length,flagF==='notin',()=>{flagF='notin';drawChips();drawList()});
 }
-function preview(c){const ms=msgsBy[key(c)]||[];for(let i=ms.length-1;i>=0;i--){const m=ms[i];if(m.sender_role!=='ROBOT'&&m.sender_role!=='SYSTEM'&&m.text)return (m.sender_role==='SHOP'?'You: ':'')+m.text}
+function preview(c){const ms=msgsBy[key(c)]||[];for(let i=ms.length-1;i>=0;i--){const m=ms[i];if(m.sender_role!=='ROBOT'&&m.sender_role!=='SYSTEM'&&m.text)return (m.sender_role==='SHOP'||m.sender_role==='CUSTOMER_SERVICE'?'You: ':'')+m.text}
  return ''}
 function drawList(){
  const q=$('q').value.trim().toLowerCase();
@@ -199,13 +206,60 @@ function openChat(c){
  if(c.eggsy_conversation_id){const a=el('a',null,'Open ticket →');a.href='/inbox/?c='+c.eggsy_conversation_id;cell('In the inbox',a)}else cell('In the inbox','Not linked yet');
  cell('Last read by Eggsy',when(c.pulled_at));t.append(meta);
  const ms=msgsBy[key(c)]||[];
- if(!ms.length){t.append(el('div','empty','No messages read for this chat yet.'));return}
- const ROLE={BUYER:'Customer',SHOP:'Us',ROBOT:'TikTok automatic',SYSTEM:'TikTok'};
- ms.forEach(m=>{const r=m.sender_role;const cls=r==='BUYER'?'inbound':r==='SHOP'?'outbound':'note';
+ if(!ms.length)t.append(el('div','empty','No messages read for this chat yet.'));
+ const ROLE={BUYER:'Customer',SHOP:'Us',CUSTOMER_SERVICE:'Us',ROBOT:'TikTok automatic',SYSTEM:'TikTok'};
+ ms.forEach(m=>{const r=m.sender_role;const cls=r==='BUYER'?'inbound':(r==='SHOP'||r==='CUSTOMER_SERVICE')?'outbound':'note';
   const b=el('div','bubble '+cls);
   b.append(el('div','by',(ROLE[r]||r||'?')+(m.sender_nickname&&r!=='ROBOT'&&r!=='SYSTEM'?' · '+m.sender_nickname:'')+' · '+when(m.created_at_tts)+(m.type&&m.type!=='TEXT'?' · '+m.type.toLowerCase().replace(/_/g,' '):'')));
   b.append(document.createTextNode(m.text||''));t.append(b)});
+ replyBox(c,t);
  t.scrollTop=t.scrollHeight;
+}
+// Reply through TikTok Shop's API. One click sends one message to the customer; client_ref stops a double send.
+const SEND_ERR={
+ tiktok_conversation_not_linked:'This chat is not linked to a ticket yet, so Eggsy cannot send to it.',
+ tiktok_conversation_linked_elsewhere:'This chat is linked to a different ticket. Refresh and try again.',
+ tiktok_cannot_send:'TikTok has closed this chat to new messages.',
+ already_sent:'This reply has already gone to TikTok. Refresh to see it.',
+ tiktok_api_not_connected:'This shop is not connected to the API.',
+ tiktok_token_refresh_failed:'Eggsy could not renew its TikTok login. Check Connection and status.',
+ wrong_origin:'Replies through the API only work for TikTok US and TikTok UK chats.',
+ text_too_long:'The reply is over TikTok\u2019s 2,000 character limit.',
+ empty_text:'Write a reply first.',
+ unauthorized:'Sign in again, then retry.',
+ store_failed:'Eggsy could not record the reply, so it was not sent. Try again.'};
+const drafts={},refs={};
+function replyBox(c,t){
+ const k=key(c),w=el('div','reply');w.append(el('h3',null,'Reply'));t.append(w);
+ if(!c.eggsy_conversation_id){w.append(el('div','note','This chat is not linked to a ticket yet. Eggsy links new chats within a couple of minutes: press Refresh, then reply.'));return}
+ if(c.can_send_message===false){w.append(el('div','note','TikTok has closed this chat to new messages, so a reply cannot be sent.'));return}
+ const warn=el('div');w.append(warn);
+ sb.from('reply_queue').select('id').eq('conversation_id',c.eggsy_conversation_id).eq('status','queued').limit(1).then(({data})=>{
+  if(data&&data.length&&warn.isConnected)warn.append(el('div','warnbox','A reply to this customer is already waiting in the Send queue. Cancel it there first, or the customer will get two replies.'))});
+ const ta=el('textarea');ta.maxLength=2000;ta.placeholder='Write your reply to '+(c.buyer_nickname||'the customer')+'\u2026';ta.value=drafts[k]||'';
+ const count=el('span','note',''),msg=el('span','note','');
+ const tick=()=>{drafts[k]=ta.value;count.textContent=ta.value.length>1500?(ta.value.length+' / 2,000'):''};ta.oninput=tick;tick();
+ const btn=el('button','btn','Send on TikTok');btn.type='button';
+ const row=el('div','row');row.append(btn,count,msg);
+ w.append(ta,row,el('div','note','Goes straight to the customer on '+(SHOPNAME[c.shop]||'TikTok')+' and is added to the ticket in the inbox.'));
+ btn.onclick=async()=>{
+  const text=ta.value.trim();
+  if(!text){msg.className='note bad';msg.textContent=SEND_ERR.empty_text;return}
+  if(!confirm('Send this reply to '+(c.buyer_nickname||'the customer')+' on '+(SHOPNAME[c.shop]||'TikTok')+' now?\n\nIt goes straight to the customer and cannot be unsent.'))return;
+  refs[k]=refs[k]||(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random());
+  btn.disabled=true;ta.disabled=true;msg.className='note';msg.textContent='Sending\u2026';
+  let r;try{r=await call({action:'message_send',cx_conversation_id:c.eggsy_conversation_id,tiktok_conversation_id:c.conversation_id,text,client_ref:refs[k],confirm:true})}
+  catch(e){r={ok:false,error:'network',message:'Could not reach Eggsy. Check the chat on TikTok before sending again, in case it went.'}}
+  if(r&&r.ok){
+   delete refs[k];drafts[k]='';
+   const {data:{session}}=await sb.auth.getSession();
+   (msgsBy[k]=msgsBy[k]||[]).push({shop:c.shop,conversation_id:c.conversation_id,sender_role:'CUSTOMER_SERVICE',sender_nickname:session&&session.user?session.user.email:'',type:'TEXT',text,created_at_tts:new Date().toISOString()});
+   c.latest_message_at=new Date().toISOString();drawList();openChat(c);
+   const done=$('thread').querySelector('.reply .row .note:last-child');if(done){done.className='note good';done.textContent='Sent.'}
+   return}
+  btn.disabled=false;ta.disabled=false;msg.className='note bad';
+  if(r&&r.error==='already_sent')delete refs[k];
+  msg.textContent='Not sent. '+((r&&SEND_ERR[r.error])||(r&&r.error==='tiktok_api_error'?('TikTok said: '+(r.message||r.tiktok_code||'unknown error')):((r&&(r.message||r.error))||'Unknown error')))};
 }
 function shopState(origin){
  const s=status&&status.shops&&status.shops[origin];
@@ -243,8 +297,8 @@ function showStatus(){
  t.append(box);
  const rows=[
   ['Read buyer chats','s-part','Partly working','US works when run by hand. UK is blocked by the missing permission. Not on a schedule yet, at most 100 chats per run, and TikTok hides some message types ("Please check this message in seller center").'],
-  ['Show API chats in the inbox','s-bad','Not built yet','Chats read here are kept separately. Matching them to tickets by buyer name fails because the inbox stores names as @name. Grok still brings TikTok chats into the inbox.'],
-  ['Send replies through the API','s-part','Built, not switched on','The send call exists but only works on chats linked to a ticket, and none are yet. TikTok replies still go out through Grok.'],
+  ['Show API chats in the inbox','s-part','Working for US','US chats with a customer message are added to the inbox every 2 minutes. UK waits on the missing permission.'],
+  ['Send replies through the API','s-part','From this page','Open a chat here and use the Reply box. Replies sent from an inbox ticket still go out through Grok.'],
   ['Refunds, returns and the 20% voucher','s-part','Built, not used yet','Runs from the ticket and checks every 10 minutes for approved ones. Nothing has gone through it yet.'],
   ['Return status updates from TikTok','s-part','Built','TikTok can tell Eggsy when a return changes, if the webhook is set in Partner Center.'],
  ];
