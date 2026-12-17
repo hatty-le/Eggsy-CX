@@ -913,6 +913,85 @@
     return plainCancelReason(raw);
   }
 
+  /* "See order" links. Works out where an order was placed from the shape of the order number first,
+     then from the ticket's channel, so an Amazon order quoted in a website email still opens in Seller Central. */
+  var SHOPIFY_STORE = 'lucky-egg-ltd';
+  var AMAZON_TLD = {UK:'co.uk',US:'com',CA:'ca',MX:'com.mx',DE:'de',FR:'fr',IT:'it',ES:'es',NL:'nl',SE:'se',PL:'pl',BE:'com.be',IE:'ie'};
+  var AMAZON_NA = {US:1,CA:1,MX:1};
+  var TIKTOK_HOST = {GB:'seller-uk.tiktok.com',US:'seller.us.tiktok.com',DE:'seller-de.tiktok.com',FR:'seller-fr.tiktok.com',IT:'seller-it.tiktok.com',ES:'seller-es.tiktok.com'};
+  function splitOrderNumbers(raw) {
+    var out = [];
+    String(raw || '').split(/[,;\n]+/).forEach(function (part) {
+      var n = part.replace(/^\s*(?:order\s*(?:no\.?|number|id)?\s*[:#]?\s*)/i, '').replace(/^#/, '').trim();
+      if (n && out.indexOf(n) < 0) out.push(n);
+    });
+    return out;
+  }
+  function amazonCountryFromLabel(ctx) {
+    var o = String(ctx.origin || '');
+    var m = /^amazon_([a-z]{2})$/.exec(o);
+    if (m && AMAZON_TLD[m[1].toUpperCase()]) return m[1].toUpperCase();
+    var lab = /Amazon\s+([A-Z]{2})\b/.exec(String(ctx.marketplace || '') + ' ' + String(ctx.shop || ''));
+    if (lab && AMAZON_TLD[lab[1]]) return lab[1];
+    return '';
+  }
+  function amazonCountryFromNumber(n) {
+    var p = n.slice(0, 3);
+    if (/^11\d$/.test(p)) return 'US';
+    if (/^70\d$/.test(p)) return 'CA';
+    if (/^20\d$/.test(p) || p === '026') return 'UK';
+    if (/^30\d$/.test(p) || p === '028') return 'DE';
+    return '';
+  }
+  function tiktokRegion(ctx) {
+    var o = String(ctx.origin || ''), lab = String(ctx.marketplace || '') + ' ' + String(ctx.shop || '');
+    if (o === 'tiktok_us') return 'US';
+    if (o === 'tiktok_uk') return 'GB';
+    var m = /\((DE|FR|IT|ES)\)/.exec(lab);
+    if (m) return m[1];
+    if (o === 'tiktok_eu') return 'DE';
+    return /\bUS\b/.test(lab) ? 'US' : 'GB';
+  }
+  function orderLink(orderNumber, ctx) {
+    ctx = ctx || {};
+    var n = splitOrderNumbers(orderNumber)[0] || '';
+    if (!n) return null;
+    var origin = String(ctx.origin || '');
+    if (/^\d{3}-\d{7}-\d{7}$/.test(n)) {
+      var fromLabel = amazonCountryFromLabel(ctx), fromNumber = amazonCountryFromNumber(n);
+      var cc = fromLabel || fromNumber || 'UK';
+      // North America and Europe are separate Seller Central accounts: the number wins if the ticket's label is on the wrong side.
+      if (fromLabel && fromNumber && !!AMAZON_NA[fromLabel] !== !!AMAZON_NA[fromNumber]) cc = fromNumber;
+      return {platform: 'amazon', order: n, where: 'Amazon ' + cc, site: 'Amazon Seller Central', exact: true,
+        url: 'https://sellercentral.amazon.' + AMAZON_TLD[cc] + '/orders-v3/order/' + encodeURIComponent(n)};
+    }
+    if (/^5[67]\d{15,17}$/.test(n)) {
+      var r = tiktokRegion(ctx);
+      var guessed = origin === 'tiktok_eu' ? !/\((DE|FR|IT|ES)\)/.test(String(ctx.marketplace || '') + ' ' + String(ctx.shop || '')) : origin.indexOf('tiktok') !== 0;
+      return {platform: 'tiktok', order: n, where: 'TikTok Shop ' + (r === 'GB' ? 'UK' : r), site: 'TikTok Seller Center', exact: true, regionGuessed: guessed,
+        url: 'https://' + TIKTOK_HOST[r] + '/order/detail?order_no=' + encodeURIComponent(n) + '&shop_region=' + r};
+    }
+    if (origin === 'walmart' && /^\d{13,15}$/.test(n) || /^2000\d{11}$/.test(n)) {
+      return {platform: 'walmart', order: n, where: 'Walmart US', site: 'Walmart Seller Center', exact: true,
+        url: 'https://seller.walmart.com/orders/' + encodeURIComponent(n)};
+    }
+    if (/^\d{4,6}$/.test(n)) {
+      // Murder Mystery Cases sells through Wix, not the Lucky Egg Shopify store.
+      if (/murder mystery|\bMMC\b/i.test(String(ctx.shop || '') + ' ' + String(ctx.marketplace || ''))) return null;
+      return {platform: 'shopify', order: n, where: 'Shopify', site: 'Shopify', exact: false,
+        url: 'https://admin.shopify.com/store/' + SHOPIFY_STORE + '/orders?query=' + encodeURIComponent(n)};
+    }
+    return null;
+  }
+  // Every order number on the ticket, each with its link (or link: null when Eggsy can't tell where it was placed).
+  function orderLinks(orderNumber, ctx) {
+    return splitOrderNumbers(orderNumber).map(function (n) { return {order: n, link: orderLink(n, ctx)}; });
+  }
+  function shopifyOrderUrl(id) {
+    var m = /(\d{6,})\s*$/.exec(String(id || ''));
+    return m ? 'https://admin.shopify.com/store/' + SHOPIFY_STORE + '/orders/' + m[1] : '';
+  }
+
   root.EggsyDisplay = {
     splitDraft: splitDraft,
     tiktokCustomerAt: tiktokCustomerAt,
@@ -955,7 +1034,10 @@
     fillInvoiceNumber: fillInvoiceNumber,
     isInvoiceRequest: isInvoiceRequest,
     invoiceClaim: invoiceClaim,
-    invoiceBanner: invoiceBanner
+    invoiceBanner: invoiceBanner,
+    orderLink: orderLink,
+    orderLinks: orderLinks,
+    shopifyOrderUrl: shopifyOrderUrl
   };
 })(typeof window !== 'undefined' ? window : globalThis);
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.EggsyDisplay;

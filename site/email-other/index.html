@@ -26,6 +26,12 @@ header{display:flex;align-items:center;justify-content:space-between;padding:14p
 .egg:after{content:'';position:absolute;width:12px;height:12px;background:var(--yolk);border-radius:50%;left:8px;top:15px}
 .btn{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:10px 18px;font-weight:600;text-decoration:none;cursor:pointer;font-size:14px}
 .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.seeorder{display:inline-block;background:var(--ink);color:#fff;border-radius:999px;padding:4px 11px;font-size:12.5px;font-weight:600;text-decoration:none;white-space:nowrap;line-height:1.3}
+.seeorder:hover{opacity:.85}
+.seeorder.small{padding:2px 9px;font-size:11.5px;margin-left:6px}
+.meta div .ordcell{display:block;font-size:14px;color:inherit}.meta div .ordrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:14px;color:inherit;margin-bottom:3px}
+.meta div .ordwhere{display:inline;font-size:12px;color:var(--muted)}
+.ordblock .ov .seeorder{margin-left:8px}
 .who{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:10px}
 .card{background:var(--card);border-radius:18px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
 #auth{max-width:420px;margin:60px auto;padding:28px;text-align:center}
@@ -602,7 +608,9 @@ function rowFor(c,box,otherBucket){{const un=!otherBucket&&isUnread(c);const it=
   const foot=el('div','foot');const st=el('span');st.append(el('span','tag st-'+c.status,STATUS[c.status]||c.status));
   const qs=qmap[c.id];if(qs){const qt=el('span','tag qtag'+(qs==='failed'?' failed':''),qs==='failed'?'Reply failed':qs==='sending'?'Reply sending':'Reply queued');qt.style.marginLeft='4px';st.append(qt)}
   if(c.flag){const ft=el('span','tag flagtag','⚠ Needs attention');ft.title=c.flag;ft.style.marginLeft='4px';st.append(ft)}
-  foot.append(st,el('span',null,c.order_number?('Order '+(/^\d{3,6}$/.test(c.order_number)?'#':'')+c.order_number):''));
+  const os=el('span',null,c.order_number?('Order '+(/^\d{3,6}$/.test(c.order_number)?'#':'')+c.order_number):'');
+  if(c.order_number&&window.EggsyDisplay){const lk=EggsyDisplay.orderLink(c.order_number,c);if(lk)os.append(seeOrderBtn(c,lk,true))}
+  foot.append(st,os);
   it.append(l1,tags,ov);if(snip)it.append(snip);it.append(foot);box.append(it)}
 }
 // Typing searches names, orders and summaries straight away, and message text (server-side) after a short pause.
@@ -674,7 +682,7 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
  const meta=el('div','meta');
  const add=(k,v,node)=>{const d=el('div');d.append(el('span',null,k));if(node)d.append(node);else d.append(document.createTextNode(v||'–'));meta.append(d)};
  add('Customer',(c.customer_name||'')+(c.customer_handle&&c.customer_handle!==c.customer_name?' · '+c.customer_handle:''));
- add('Channel',ORIGINS[c.origin]);add('Shop',c.shop);add('Order',c.order_number);add('Last activity',fmt(c.last_message_at)+' UK');
+ add('Channel',ORIGINS[c.origin]);add('Shop',c.shop);add('Order',null,orderCell(c));add('Last activity',fmt(c.last_message_at)+' UK');
  const s=el('select');Object.entries(STATUS).forEach(([k,l])=>{const o=el('option',null,l);o.value=k;if(k===c.status)o.selected=true;s.append(o)});
  s.onchange=async()=>{const {error}=await sb.from('conversations').update({status:s.value}).eq('id',c.id);if(error){alert('Could not update: '+error.message);s.value=c.status}else{c.status=s.value;await refreshStates();showElsewhere(c)}};
  add('Status',null,s);t.append(meta);
@@ -1119,6 +1127,29 @@ async function ensureShopifyStatus(){
   shopifyConnected=!!r.shopify_connected;
   return shopifyConnected;
 }
+// "See order": opens the order where it was placed (Shopify, Amazon Seller Central, TikTok Seller Center, Walmart).
+const shopifyOrderIds=new Map();
+async function shopifyOrderIdFor(c,n){
+ if(shopifyOrderIds.has(n))return shopifyOrderIds.get(n);
+ const p=(async()=>{const names=[n,'#'+n];
+  try{const a=await sb.from('cx_actions').select('shopify_order_id').in('shopify_order_name',names).not('shopify_order_id','is',null).limit(1);if(a.data&&a.data[0])return a.data[0].shopify_order_id}catch(e){}
+  try{const l=await sb.from('cx_late_parcels').select('order_id').in('order_name',names).not('order_id','is',null).limit(1);if(l.data&&l.data[0])return l.data[0].order_id}catch(e){}
+  try{const r=await callCx({action:'lookup_order',conversation_id:c.id,name:n});const o=r&&r.order;if(o&&String(o.name||'').replace(/^#/,'')===n)return o.id}catch(e){}
+  return ''})();
+ shopifyOrderIds.set(n,p);return p}
+function seeOrderBtn(c,link,small){
+ const a=el('a','seeorder'+(small?' small':''),'See order');a.href=link.url;a.target='_blank';a.rel='noopener';
+ a.title='Open order '+link.order+' in '+link.site+' ('+link.where+')'+(link.regionGuessed?'. Eggsy is not sure which TikTok country this order is in, so switch country there if it does not show.':'');
+ a.onclick=e=>e.stopPropagation();
+ if(link.platform==='shopify'&&!small)shopifyOrderIdFor(c,link.order).then(id=>{const u=id&&EggsyDisplay.shopifyOrderUrl(id);if(u&&a.isConnected)a.href=u});
+ return a}
+function orderCell(c){
+ const wrap=el('span','ordcell');const list=window.EggsyDisplay?EggsyDisplay.orderLinks(c.order_number,c):[];
+ if(!list.length){wrap.textContent=c.order_number||'–';return wrap}
+ list.forEach((x,i)=>{const row=el('span','ordrow');row.append(document.createTextNode(x.order));
+  if(x.link){row.append(el('span','ordwhere',x.link.where),seeOrderBtn(c,x.link,false))}
+  wrap.append(row)});
+ return wrap}
 function sellerRefundUrl(origin, order){
   const o=(order||'').replace(/^#/,'').trim();
   const hosts={amazon_uk:'sellercentral.amazon.co.uk',amazon_us:'sellercentral.amazon.com',amazon_de:'sellercentral.amazon.de',amazon_fr:'sellercentral.amazon.fr',amazon_it:'sellercentral.amazon.it',amazon_es:'sellercentral.amazon.es',amazon_nl:'sellercentral.amazon.nl',amazon_se:'sellercentral.amazon.se',amazon_pl:'sellercentral.amazon.pl',amazon_be:'sellercentral.amazon.com.be',amazon_other:'sellercentral.amazon.com'};
@@ -2628,7 +2659,9 @@ function paintOrderCard(host,c,orders,actHost){
  }
  orders.forEach(o=>{
   const block=el('div','ordblock');
-  block.append(el('div','ov',o.platform_order_id||''));
+  const oh=el('div','ov',o.platform_order_id||'');
+  {const lk=window.EggsyDisplay&&o.platform_order_id?EggsyDisplay.orderLink(o.platform_order_id,{origin:o.origin,shop:o.shop,marketplace:o.shop}):null;if(lk)oh.append(seeOrderBtn(c,lk,false))}
+  block.append(oh);
   const bits=[];
   if(o.status) bits.push(o.status);
   if(o.is_sample) bits.push('Free sample');
