@@ -354,6 +354,7 @@ details.psumfold div{white-space:pre-wrap;margin-top:6px}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/prefill.js"></script>
 <script src="/cx-display.js"></script>
+<script src="/cx-resolve.js"></script>
 <script>
 const SUPABASE_URL='https://xodkbmtylftfmnxfnxxf.supabase.co';
 const SUPABASE_KEY='sb_publishable_gX9OKDCT6Opnt8OcsFRmiQ_xaM0O8ti'; // public publishable key: safe in the browser, data is protected by RLS
@@ -685,16 +686,16 @@ async function openConv(id,push){sel=id;markRead(id);drawChips();drawList();cons
  add('Customer',(c.customer_name||'')+(c.customer_handle&&c.customer_handle!==c.customer_name?' · '+c.customer_handle:''));
  add('Channel',ORIGINS[c.origin]);add('Shop',c.shop);add('Order',null,orderCell(c));add('Last activity',fmt(c.last_message_at)+' UK');
  const s=el('select');Object.entries(STATUS).forEach(([k,l])=>{const o=el('option',null,l);o.value=k;if(k===c.status)o.selected=true;s.append(o)});
- s.onchange=async()=>{const {error}=await sb.from('conversations').update({status:s.value}).eq('id',c.id);if(error){alert('Could not update: '+error.message);s.value=c.status}else{c.status=s.value;await refreshStates();showElsewhere(c)}};
+ s.onchange=async()=>{const r=await EggsyResolve.changeConversationStatus(c,s.value,{stamp:false});if(!r.ok){if(r.error)alert('Could not update: '+r.error);else if(r.message)alert(r.message);s.value=r.status||c.status;if(r.status)c.status=r.status;return}c.status=r.status;await refreshStates();showElsewhere(c)};
  add('Status',null,s);t.append(meta);
  // One-click Junk / Not junk.
  if(bucketOf(c)==='inbox'){const ub=el('button','btn ghost small junkbtn','🔵 Mark as unread');ub.type='button';ub.style.marginRight='6px';
   ub.onclick=()=>{markRead(c.id,'1970-01-01T00:00:00Z');sel=null;document.body.classList.remove('showthread');$('thread').innerHTML='';$('thread').append(el('div','empty','Marked as unread.'));drawChips();drawList()};t.append(ub)}
  {const jb=el('button','btn ghost small junkbtn',c.status==='ignored'?'↩ Not junk, move to Inbox':'🗑 Move to Junk');jb.type='button';
   jb.onclick=async()=>{jb.disabled=true;const to=c.status==='ignored'?'open':'ignored';
-   const {error}=await sb.from('conversations').update({status:to,status_changed_at:new Date().toISOString()}).eq('id',c.id);
-   if(error){alert('Could not update: '+error.message);jb.disabled=false;return}
-   c.status=to;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false)};t.append(jb)}
+   const r=await EggsyResolve.changeConversationStatus(c,to);
+   if(!r.ok){alert(r.error?('Could not update: '+r.error):(r.message||'The status did not change.'));jb.disabled=false;return}
+   c.status=r.status;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false)};t.append(jb)}
  askMarty(c,t);forwardPanel(c,t);
  const ew=el('div');ew.id='elsewhere';t.append(ew);showElsewhere(c);
  kbFor(c,t);
@@ -2632,14 +2633,16 @@ async function sendMarketing(c,again,draw,btn){
   if(r.sent){await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();if(sel===c.id)openConv(c.id,false);return}
   draw();return}
  if(r.to)MARKETING_TO=r.to;
+ const closed=await EggsyResolve.confirmResolved(c);
+ if(!closed.ok){if(closed.message)alert(closed.message);c.status=closed.status||c.status;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();openConv(c.id,false);return}
  c.status='resolved';
  await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();
  if(!inScope(c)){sel=null;document.body.classList.remove('showthread');const t=$('thread');t.innerHTML='';
   const held=r.holding&&r.holding.placed?' A holding reply was drafted on the ticket. Nothing was sent to the customer.':r.holding&&r.holding.kept_draft?' Your unsent draft was kept. Open the ticket for the holding reply. Nothing was sent to the customer.':'';
   t.append(el('div','empty','Sent to marketing ('+(r.to||addr)+'). Ticket moved to Resolved.'+held));drawList()}
  else openConv(c.id,false)}
-async function closeTicket(c,how){const {error}=await sb.from('conversations').update({status:'resolved',status_changed_at:new Date().toISOString()}).eq('id',c.id);
- if(error){alert('Could not update: '+error.message);return}
+async function closeTicket(c,how){const r=await EggsyResolve.closeConversation(c);
+ if(!r.ok){if(r.error)alert('Could not update: '+r.error);else if(r.message&&!r.cancelled)alert(r.message);return}
  c.status='resolved';
  if(how==='none')await logNote(c,'Marked no response needed. No reply was sent.','note:no-response:'+c.id);
  await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();
@@ -2744,7 +2747,14 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  if(isNonCs&&c.status!=='ignored'){const tri=async(action,btn)=>{btn.disabled=true;const {error}=await sb.rpc('cx_triage_non_cs',{p_conversation:c.id,p_action:action});
    if(error){alert('Could not update: '+error.message);btn.disabled=false;return}
    const me=(await sb.auth.getUser()).data.user;const email=me&&me.email?me.email.toLowerCase():'';
-   if(action==='dismiss'){c.status='ignored';c.handled_by=null;c.handled_at=null}else if(action==='handle'){c.handled_by=email;c.handled_at=new Date().toISOString();c.status='resolved'}else{c.handled_by=null;c.handled_at=null;c.status='open'}
+   const after=await EggsyResolve.readConvStatus(c.id);
+   if(action==='dismiss'){c.handled_by=null;c.handled_at=null;c.status=after||c.status;
+    if(after!=='ignored'){const n=await EggsyResolve.openRemedyCount(c);alert(EggsyResolve.statusStuckMessage('ignored',after,n));btn.disabled=false;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false);return}}
+   else if(action==='handle'){c.handled_by=email;c.handled_at=new Date().toISOString();
+    if(after!=='resolved'){const closed=await EggsyResolve.confirmResolved(c);if(!closed.ok){if(closed.message)alert(closed.message);c.status=closed.status||after||c.status;btn.disabled=false;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false);return}}
+    c.status='resolved'}
+   else{c.handled_by=null;c.handled_at=null;c.status=after||'open';
+    if(after&&after!=='open'){alert(EggsyResolve.statusStuckMessage('open',after,0));}}
    await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false)};
   if(c.handled_at){const lab=el('span','tag','✋ '+whoShort(c.handled_by)+' is handling this');lab.title=c.handled_by+' · '+fmt(c.handled_at)+' UK';lab.style.alignSelf='center';top.append(lab);
    const ub=el('button','btn ghost','Undo');ub.type='button';ub.title='Put it back on the Non-customer email page';ub.onclick=()=>tri('undo',ub);top.append(ub)}
@@ -2755,9 +2765,9 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
  const notesBtn=el('button','btn ghost','Eggsy notes');notesBtn.type='button';top.append(notesBtn);
  const junk=el('button','btn ghost',c.status==='ignored'?'Not junk':'Junk');junk.type='button';
  junk.onclick=async()=>{junk.disabled=true;const to=c.status==='ignored'?'open':'ignored';
-  const {error}=await sb.from('conversations').update({status:to,status_changed_at:new Date().toISOString()}).eq('id',c.id);
-  if(error){alert('Could not update: '+error.message);junk.disabled=false;return}
-  c.status=to;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false)};
+  const r=await EggsyResolve.changeConversationStatus(c,to);
+  if(!r.ok){alert(r.error?('Could not update: '+r.error):(r.message||'The status did not change.'));junk.disabled=false;return}
+  c.status=r.status;await refreshStates();EggsyNav.refreshCounts&&EggsyNav.refreshCounts();drawChips();drawList();openConv(c.id,false)};
  if(!(isNonCs&&c.status!=='ignored'))top.append(junk);
  // Customer service vs non-customer email. Non-customer email is never drafted or replied to by Eggsy.
  {const isNon=bucketOf(c)==='non_cs'||c.mail_kind==='non_cs';const mk=el('button','btn ghost',isNon?'Move to customer service':'Not customer service');mk.type='button';
@@ -2774,7 +2784,7 @@ async function openConv(id,push){sel=id;markRead(id);actShowReplacement=false;co
   if(c.priority_set_by){const a=el('button','auto','Auto');a.type='button';a.title='Set by '+c.priority_set_by+'. Click to let Eggsy set it again from the customer’s messages.';a.onclick=()=>setP('auto',a);ps.append(a)}
   top.append(ps)}
  const stSel=el('select');stSel.style.width='auto';stSel.style.maxWidth='180px';Object.entries(STATUS).forEach(([k,l])=>{const o=el('option',null,l);o.value=k;if(k===c.status)o.selected=true;stSel.append(o)});
- stSel.onchange=async()=>{const {error}=await sb.from('conversations').update({status:stSel.value,status_changed_at:new Date().toISOString()}).eq('id',c.id);if(error){alert('Could not update: '+error.message);stSel.value=c.status}else{c.status=stSel.value;await refreshStates();showElsewhere(c)}};
+ stSel.onchange=async()=>{const r=await EggsyResolve.changeConversationStatus(c,stSel.value);if(!r.ok){if(r.error)alert('Could not update: '+r.error);else if(r.message)alert(r.message);stSel.value=r.status||c.status;if(r.status)c.status=r.status;return}c.status=r.status;await refreshStates();showElsewhere(c)};
  top.append(stSel);t.append(top);
  const notes=el('div','notespanel');notes.hidden=true;notes.id='notesbody';t.append(notes);
  notesBtn.onclick=()=>{notes.hidden=!notes.hidden;notesBtn.textContent=notes.hidden?'Eggsy notes':'Hide Eggsy notes'};
